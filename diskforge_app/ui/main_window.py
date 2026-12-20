@@ -11,7 +11,7 @@ from ..config import APP_NAME, VERSION
 from ..i18n import tr
 from .core import Core
 from .dialogs import confirm
-from .pages2 import AudioPage, DataPage, DvdRipPage, VideoPage
+from .pages2 import AudioBurnPage, AudioRipPage, DataPage, DvdRipPage, VideoPage
 from .pages import (BurnPage, CopyPage, LibraryPage, LogPage, MountsPage, OverviewPage, RipPage, SettingsPage,
                     ToolsPage, img_filter)
 from .theme import T, icon, set_theme as apply_theme, stylesheet
@@ -43,9 +43,10 @@ PAGES = [
     ("download", tr('Vytvořit obraz'), RipPage),
     ("burn", tr('Vypálit obraz'), BurnPage),
     ("data", tr('Datový disk'), DataPage),
-    ("audio", tr('Audio CD'), AudioPage),
-    ("video", tr('DVD-Video'), VideoPage),
-    ("dvdrip", tr('DVD → video'), DvdRipPage),
+    ("audio", tr('MP3 → Audio CD'), AudioBurnPage),
+    ("audiorip", tr('Audio CD → MP3'), AudioRipPage),
+    ("video", tr('MP4 → DVD Video'), VideoPage),
+    ("dvdrip", tr('DVD → MP4'), DvdRipPage),
     ("copy", tr('Kopie disku'), CopyPage),
     ("library", tr('Katalog'), LibraryPage),
     ("tools", tr('Nástroje'), ToolsPage),
@@ -62,8 +63,8 @@ class MainWindow(QMainWindow):
         self.current = "home"
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
-        self.resize(1180, 840)
-        self.setMinimumSize(980, 720)
+        self.resize(1360, 860)
+        self.setMinimumSize(1120, 720)
         self._build()
         self._tray()
         core.toast.connect(self.show_toast)

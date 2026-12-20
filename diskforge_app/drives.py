@@ -1,12 +1,15 @@
 """Optické mechaniky: detekce, stav vloženého disku, vysunutí."""
-import fcntl
 import glob
 import json
 import os
 import time
 
+from . import plat
 from .i18n import tr
 from .procs import run, which
+
+if not plat.IS_WIN:
+    import fcntl
 
 CDROMEJECT = 0x5309
 CDROMCLOSETRAY = 0x5319
@@ -60,6 +63,15 @@ def udev_props(dev):
 
 def device_size(dev):
     """Velikost média v bajtech (0 = žádný disk / audio CD)."""
+    if plat.IS_WIN:
+        try:
+            fd = plat.open_device(plat.raw_path(dev))
+        except OSError:
+            return 0
+        try:
+            return plat.fd_size(fd)
+        finally:
+            os.close(fd)
     try:
         fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
     except OSError:
@@ -73,6 +85,10 @@ def device_size(dev):
 
 
 def mountpoint(dev):
+    if plat.IS_WIN:
+        from . import winplat
+        l = winplat.letter_of(dev)
+        return (l + "\\") if l and winplat.volume_label_fs(l)[1] else ""
     rc, out = run(["findmnt", "-n", "-o", "TARGET", "-S", dev], timeout=5)
     return out.strip().splitlines()[0] if rc == 0 and out.strip() else ""
 
@@ -140,6 +156,10 @@ def drive_caps(p):
 
 
 def drive_info(dev, props=None):
+    if plat.IS_WIN:
+        from . import winplat
+        l = winplat.letter_of(dev)
+        return next((d for d in winplat.drive_infos() if d["dev"] == l), None) or winplat.build_drive(l, False, "", "", None, None)
     p = props if props is not None else udev_props(dev)
     caps, can_write = drive_caps(p)
     vendor = p.get("ID_VENDOR", "").replace("_", " ").strip()
@@ -153,6 +173,9 @@ def drive_info(dev, props=None):
 
 
 def list_devices():
+    if plat.IS_WIN:
+        from . import winplat
+        return winplat.list_letters()
     rc, out = run(["lsblk", "-J", "-d", "-o", "PATH,TYPE"], timeout=10)
     devs = []
     if rc == 0:
@@ -168,6 +191,9 @@ def list_devices():
 
 
 def list_drives():
+    if plat.IS_WIN:
+        from . import winplat
+        return winplat.drive_infos()
     return [drive_info(d) for d in list_devices()]
 
 
@@ -186,6 +212,9 @@ def _ioctl(dev, req):
 
 
 def eject(dev):
+    if plat.IS_WIN:
+        from . import winplat
+        return winplat.eject(dev)
     unmount(dev)
     if which("eject"):
         rc, _ = run(["eject", dev], timeout=20)
@@ -195,6 +224,9 @@ def eject(dev):
 
 
 def close_tray(dev):
+    if plat.IS_WIN:
+        from . import winplat
+        return winplat.close_tray(dev)
     if which("eject"):
         rc, _ = run(["eject", "-t", dev], timeout=20)
         if rc == 0:
@@ -203,6 +235,8 @@ def close_tray(dev):
 
 
 def unmount(dev):
+    if plat.IS_WIN:
+        return True
     if mountpoint(dev):
         run(["udisksctl", "unmount", "-b", dev], timeout=30)
         return not mountpoint(dev)

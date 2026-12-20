@@ -229,7 +229,18 @@ def test_dvd_to_h265(dvd_iso):
     assert "hevc" in o and "aac" in o, o
     # nefunkční GPU → automatický návrat na CPU
     c2 = Ctl()
-    res2 = tasks.task_dvd_to_video(c2, work, out_dir, [ts[0]["vts"]], dict(s, container="mkv"), "amd", "Film2")
+    # GPU selhání se simuluje (na stroji s fungujícím GPU by se jinak záloha na CPU nespustila)
+    _orig_run = transcode.ffmpeg_run
+
+    def _gpu_fails(cmd, *a, **k):
+        if any(x in " ".join(cmd) for x in ("vaapi", "nvenc", "_amf", "_qsv")):
+            raise transcode.AudioError("simulované selhání GPU")
+        return _orig_run(cmd, *a, **k)
+    transcode.ffmpeg_run = _gpu_fails
+    try:
+        res2 = tasks.task_dvd_to_video(c2, work, out_dir, [ts[0]["vts"]], dict(s, container="mkv"), "amd", "Film2")
+    finally:
+        transcode.ffmpeg_run = _orig_run
     assert os.path.getsize(res2["files"][0]) > 5000
     assert any("CPU" in l or "procesor" in l for l in c2.logs), c2.logs
     # zrušení smaže rozpracovaný soubor

@@ -4,6 +4,7 @@ import glob
 import os
 import re
 
+from . import plat
 from .audio import AudioError, ffmpeg_run
 from .i18n import tr
 from .images import Cancelled
@@ -49,6 +50,8 @@ def encoder_name(codec, gpu):
     if gpu == "nvidia":
         return f"{base}_nvenc"
     if gpu in ("amd", "intel"):
+        if plat.IS_WIN:                  # Windows: AMD → AMF, Intel → Quick Sync
+            return f"{base}_amf" if gpu == "amd" else f"{base}_qsv"
         return f"{base}_vaapi"
     return "libx265" if codec == "h265" else "libx264"
 
@@ -65,7 +68,9 @@ def _probe_encoder(gpu, codec="h265"):
     """Skutečně zkusí zakódovat 1 sekundu – existence kodéru v ffmpeg ještě neznamená, že GPU funguje."""
     enc = encoder_name(codec, gpu)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
-    if gpu in ("amd", "intel"):
+    if gpu in ("amd", "intel") and plat.IS_WIN:
+        cmd += ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=1", "-pix_fmt", "nv12", "-c:v", enc]
+    elif gpu in ("amd", "intel"):
         dev = vaapi_device()
         cmd += ["-init_hw_device", f"vaapi=va:{dev}", "-filter_hw_device", "va", "-f", "lavfi", "-i",
                 "testsrc2=size=640x360:rate=25:duration=1", "-vf", "format=nv12,hwupload", "-c:v", enc]
@@ -80,7 +85,12 @@ def detect_gpus(probe=True, force=False):
     if _gpu_cache.get("v") is not None and not force:
         return list(_gpu_cache["v"])
     found = []
-    if which("ffmpeg"):
+    if which("ffmpeg") and plat.IS_WIN:
+        enc = _list_encoders()
+        for name, g in (("hevc_nvenc", "nvidia"), ("hevc_amf", "amd"), ("hevc_qsv", "intel")):
+            if name in enc and _probe_encoder(g):          # na Windows vždy skutečná zkouška
+                found.append(g)
+    elif which("ffmpeg"):
         enc = _list_encoders()
         if "hevc_nvenc" in enc and (os.path.exists("/dev/nvidiactl") or which("nvidia-smi")):
             if not probe or _probe_encoder("nvidia"):
@@ -95,6 +105,9 @@ def detect_gpus(probe=True, force=False):
 
 
 def gpu_label(g):
+    if plat.IS_WIN:
+        return {"nvidia": "NVIDIA (NVENC)", "amd": "AMD (AMF)", "intel": "Intel (Quick Sync)",
+                "cpu": tr('Procesor (CPU)')}.get(g, g)
     return {"nvidia": "NVIDIA (NVENC)", "amd": "AMD (VAAPI)", "intel": "Intel (VAAPI)",
             "cpu": tr('Procesor (CPU)')}.get(g, g)
 
@@ -122,7 +135,7 @@ def build_command(inputs, dst, s, gpu, title_index=0):
     enc = encoder_name(codec, gpu)
     src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
     cmd = ["ffmpeg", "-y", "-analyzeduration", "200M", "-probesize", "200M"]
-    vaapi = gpu in ("amd", "intel")
+    vaapi = gpu in ("amd", "intel") and not plat.IS_WIN
     if vaapi:
         cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device()}", "-filter_hw_device", "va"]
     elif gpu == "nvidia":
@@ -133,6 +146,12 @@ def build_command(inputs, dst, s, gpu, title_index=0):
     if vaapi:
         # VAAPI nezná CRF: global_quality (QP), nikdy ne společně s -b:v
         cmd += ["-b:v", f"{br}k"] if br else ["-global_quality", str(crf)]
+    elif gpu == "amd":                                   # Windows: AMF
+        cmd += (["-rc", "vbr_peak", "-b:v", f"{br}k"] if br else
+                ["-rc", "cqp", "-qp_i", str(crf), "-qp_p", str(crf), "-qp_b", str(crf)]) + ["-quality", "balanced"]
+    elif gpu == "intel":                                 # Windows: Quick Sync
+        cmd += ["-b:v", f"{br}k"] if br else ["-global_quality", str(crf)]
+        cmd += ["-preset", s.get("preset", "medium")]
     elif gpu == "nvidia":
         cmd += ["-b:v", f"{br}k"] if br else ["-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
         cmd += ["-preset", "p5"]
@@ -141,7 +160,7 @@ def build_command(inputs, dst, s, gpu, title_index=0):
         cmd += ["-preset", s.get("preset", "medium")]
     if codec == "h265" and s.get("container", "mp4") in ("mp4", "mov"):
         cmd += ["-tag:v", "hvc1"]                       # přehrávače Apple/TV chtějí hvc1
-    cmd += ["-pix_fmt", "yuv420p"] if not vaapi else []
+    cmd += ["-pix_fmt", "nv12" if gpu in ("amd", "intel") and plat.IS_WIN else "yuv420p"] if not vaapi else []
     audio = s.get("audio", "aac")
     if audio == "none":
         cmd += ["-an"]
@@ -167,7 +186,7 @@ def build_command(inputs, dst, s, gpu, title_index=0):
 
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
     """Kóduje s vybraným GPU; při chybě GPU automaticky zkusí CPU. Vrací použité 'gpu'."""
-    avail = detect_gpus(probe=False)
+    avail = detect_gpus(probe=plat.IS_WIN)
     if gpu == "auto":
         gpu = avail[0]
     tried = [gpu] + (["cpu"] if gpu != "cpu" else [])

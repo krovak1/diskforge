@@ -3,6 +3,7 @@ import os
 import re
 import time
 
+from . import plat
 from .drives import drive_info, eject, unmount
 from .i18n import tr
 from .images import Cancelled, human_size
@@ -78,9 +79,30 @@ def check_media(drive, image_size=0, kind_audio=False):
     return "error", tr('{media} už je zapsaný a nelze ho přepsat. Vložte prázdný disk.').format(media=drive["media"])
 
 
+def _win_burn(image, dev, dummy, eject_after, on_text, cancel, on_busy):
+    """Windows: ISO přes IMAPI2. BIN/CUE s daty se nejdřív převede na ISO; audio CUE nejde."""
+    from . import images, winplat
+    if os.path.splitext(image)[1].lower() in (".cue", ".toc"):
+        files, tracks = images.parse_cue(image) if image.lower().endswith(".cue") else ([], [])
+        if not tracks or all(t[1].upper() == "AUDIO" for t in tracks):
+            raise BurnError(tr('Audio obrazy BIN/CUE ve Windows vypálit nelze. Použijte stránku Audio CD.'))
+        image = images.prepare(image, on_text)
+    if dummy and on_text:
+        on_text(tr('Zkušební průchod Windows nepodporuje – disk se zapíše doopravdy.'))
+    rc, out, cancelled = winplat.run_burn_script(winplat.burn_iso_script(dev, image, eject_after), dev,
+                                                 on_text, cancel, on_busy)
+    if cancelled:
+        raise Cancelled()
+    if rc != 0 or "DF:DONE" not in out:
+        raise BurnError(tr('Vypalování selhalo. {tail}').format(tail=winplat.friendly(out, dev)))
+    return {"image": image, "dummy": False}
+
+
 def burn(image, dev, speed="auto", mode="sao", dummy=False, eject_after=False, on_progress=None,
-         on_text=None, cancel=None):
+         on_text=None, cancel=None, on_busy=None):
     """Vypálí obraz. on_progress(zapsáno_MB, celkem_MB, rychlost). Vrací dict."""
+    if plat.IS_WIN:
+        return _win_burn(image, dev, dummy, eject_after, on_text, cancel, on_busy)
     tool = tool_for(image)
     if not which(tool):
         raise BurnError(tr('Chybí nástroj „{tool}“ (balíček „{pkg}“).').format(
@@ -106,7 +128,7 @@ def burn(image, dev, speed="auto", mode="sao", dummy=False, eject_after=False, o
     return {"image": image, "dummy": dummy}
 
 
-def verify(image, dev, on_progress=None, cancel=None, wait=90, pread=os.pread):
+def verify(image, dev, on_progress=None, cancel=None, wait=90, pread=plat.pread):
     """Porovná obraz s vypáleným diskem. Vrací dict(ok, bytes, mismatch_at)."""
     ext = os.path.splitext(image)[1].lower()
     if ext in (".cue", ".toc"):
@@ -122,8 +144,8 @@ def verify(image, dev, on_progress=None, cancel=None, wait=90, pread=os.pread):
         if cancel and cancel():
             raise Cancelled()
         try:
-            fd = os.open(dev, os.O_RDONLY)
-            if os.lseek(fd, 0, os.SEEK_END) >= size:
+            fd = plat.open_device(plat.raw_path(dev))
+            if plat.fd_size(fd) >= size:
                 break
             os.close(fd)
             fd = None
@@ -166,10 +188,18 @@ def verify(image, dev, on_progress=None, cancel=None, wait=90, pread=os.pread):
 
 def erase(dev, mode="fast", on_text=None, cancel=None):
     """Vymaže přepisovatelný disk (CD-RW, DVD±RW, BD-RE). mode: fast / full."""
+    if plat.IS_WIN:
+        from . import winplat
+        rc, out, cancelled = winplat.run_burn_script(winplat.erase_script(dev, mode == "all"), dev, on_text, cancel)
+        if cancelled:
+            raise Cancelled()
+        if rc != 0 or "DF:DONE" not in out:
+            raise BurnError(tr('Vymazání selhalo (kód {rc}). {tail}').format(rc=rc, tail=winplat.friendly(out, dev)))
+        return {"mode": mode}
     if not which("xorriso"):
         raise BurnError(tr('Chybí nástroj „xorriso“ (balíček „xorriso“).'))
     unmount(dev)
-    cmd = ["xorriso", "-outdev", dev, "-blank", "all" if mode == "full" else "as_needed"]
+    cmd = ["xorriso", "-outdev", dev, "-blank", "all" if mode == "all" else "as_needed"]
     last = []
 
     def on_line(line):

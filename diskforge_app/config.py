@@ -2,22 +2,31 @@
 import copy
 import json
 import os
+import sys
 import threading
 
 APP_NAME = "DiskForge"
 APP_ID = "diskforge"
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 GITHUB_REPO = "krovak1/diskforge"
 
 HOME = os.path.expanduser("~")
-CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), APP_ID)
-DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local", "share")), APP_ID)
-CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), APP_ID)
+IS_WIN = sys.platform == "win32"
+if IS_WIN:
+    CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.join(HOME, "AppData", "Roaming")), APP_NAME)
+    DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.join(HOME, "AppData", "Local")), APP_NAME)
+    CACHE_DIR = os.path.join(DATA_DIR, "Cache")
+else:
+    CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), APP_ID)
+    DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local", "share")), APP_ID)
+    CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), APP_ID)
 
 
 def _migrate_legacy():
     """Program se dříve jmenoval VirtualDrive: převezme jeho nastavení, katalog i protokol."""
     import shutil
+    if IS_WIN:
+        return
     for new in (CONFIG_DIR, DATA_DIR):
         old = os.path.join(os.path.dirname(new), "virtualdrive")
         if os.path.isdir(old) and not os.path.exists(new):
@@ -34,8 +43,23 @@ LOG_FILE = os.path.join(DATA_DIR, "protokol.json")
 MOUNTS_FILE = os.path.join(DATA_DIR, "pripojeno.json")
 
 
+def _win_folder(csidl, fallback):
+    """Windows: skutečná složka Dokumenty / Stažené (i když je přesměrovaná např. do OneDrive)."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
+            return buf.value
+    except (AttributeError, OSError):
+        pass
+    return os.path.join(HOME, fallback)
+
+
 def _xdg_dir(name, fallback):
     """Vrátí XDG uživatelskou složku (Stažené, Dokumenty…) i v české lokalizaci."""
+    if IS_WIN:
+        return _win_folder(5 if name == "DOCUMENTS" else 0x28, "Documents" if name == "DOCUMENTS" else "Downloads") \
+            if name == "DOCUMENTS" else os.path.join(HOME, "Downloads")
     try:
         with open(os.path.join(HOME, ".config", "user-dirs.dirs"), encoding="utf-8") as f:
             for line in f:

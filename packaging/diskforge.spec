@@ -1,5 +1,5 @@
 Name:           diskforge
-Version:        2.0.0
+Version:        2.0.1
 Release:        1%{?dist}
 Summary:        DiskForge – virtual drive and disc burning for Linux
 License:        GPL-3.0-or-later
@@ -41,6 +41,8 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
 update-desktop-database -q 2>/dev/null || :
 
 %changelog
+* Sun Dec 20 2026 Marek Chromý <marekchromy@seznam.cz> - 2.0.1-1
+- Nové rozložení do tří panelů, rozdělené stránky Audio CD, přejmenované sekce
 * Sun Dec 20 2026 Marek Chromý <marekchromy@seznam.cz> - 2.0.0-1
 - Complete redesign in the Strážce / Čistič look with colored sidebar icons
 - New: create images from CD/DVD/BD (ISO, BIN/CUE), burn with verification, disc copy,

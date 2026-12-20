@@ -3,10 +3,11 @@ import json
 import os
 import re
 
+from . import plat
 from .config import DATA_DIR, MOUNTS_FILE
 from .i18n import tr
 from .images import prepare
-from .procs import run, which
+from .procs import powershell, run, which
 
 MOUNT_ROOTS = ("/run/media/", "/media/", "/mnt/")
 
@@ -20,6 +21,8 @@ def friendly(err):
         return tr('Obraz neobsahuje podporovaný souborový systém nebo je poškozený.')
     if "busy" in low:
         return tr('Disk je právě používán. Zavřete okna a aplikace, které s ním pracují.')
+    if plat.IS_WIN and ("access" in low and "denied" in low):
+        return tr('Windows odmítl připojení obrazu. Obraz nesmí být na síťovém disku ani ve složce bez oprávnění.')
     if "command not found" in low:
         return tr('Chybí systémový nástroj udisks2 (balíček „udisks2“).')
     return msg.strip()
@@ -63,8 +66,68 @@ def parse_mount_output(out):
     return m.group(1).strip() if m else ""
 
 
+# ---------------------------------------------------------------- Windows: Mount-DiskImage
+def _win_attach(image, on_text=None):
+    from .winplat import _json, psq
+    original = os.path.abspath(image)
+    iso = prepare(original, on_text)
+    script = f"""$ErrorActionPreference='Stop'
+$p = {psq(iso)}
+$img = Mount-DiskImage -ImagePath $p -StorageType ISO -PassThru
+$l = $null
+for ($i = 0; $i -lt 20 -and -not $l; $i++) {{ $l = ($img | Get-Volume).DriveLetter; if (-not $l) {{ Start-Sleep -Milliseconds 300 }} }}
+Write-Output ('DFLETTER=' + $l)
+"""
+    rc, out = powershell(script, timeout=90)
+    m = re.search(r"DFLETTER=([A-Za-z])", out)
+    if rc != 0 or not m:
+        raise RuntimeError(friendly(out) if rc != 0 else tr('Obraz se připojil, ale Windows mu nepřidělil písmeno jednotky.'))
+    mp_map = _load_map()
+    mp_map[iso] = original
+    _save_map(mp_map)
+    return m.group(1).upper() + ":\\"
+
+
+def _win_mounted():
+    from .winplat import _json, psq
+    mp_map = _load_map()
+    if not mp_map:
+        return []
+    paths = ",".join(psq(p) for p in mp_map)
+    script = f"""$out = @()
+foreach ($p in @({paths})) {{
+  try {{ $d = Get-DiskImage -ImagePath $p
+    if ($d.Attached) {{ $v = $d | Get-Volume; $out += @{{ iso = $p; letter = [string]$v.DriveLetter }} }} }} catch {{ }}
+}}
+ConvertTo-Json -InputObject @($out) -Compress
+"""
+    rc, out = powershell(script, timeout=60)
+    if rc != 0:
+        return []
+    res, alive = [], set()
+    for o in _json(out):
+        iso = o.get("iso")
+        if not iso or not o.get("letter"):
+            continue
+        alive.add(iso)
+        res.append({"dev": o["letter"] + ":", "image": mp_map.get(iso, iso), "backing": iso,
+                    "mount": o["letter"] + ":\\", "sources": []})
+    if any(k not in alive for k in mp_map):
+        _save_map({k: v for k, v in mp_map.items() if k in alive})
+    return res
+
+
+def _win_detach(info):
+    from .winplat import psq
+    rc, out = powershell(f"$ErrorActionPreference='Stop'; Dismount-DiskImage -ImagePath {psq(info['backing'])} | Out-Null", timeout=60)
+    if rc != 0:
+        raise RuntimeError(friendly(out))
+
+
 def attach(image, on_text=None):
     """Připojí obraz a vrátí cestu ke složce disku."""
+    if plat.IS_WIN:
+        return _win_attach(image, on_text)
     if not which("udisksctl"):
         raise RuntimeError(friendly("udisksctl: command not found"))
     original = os.path.abspath(image)
@@ -102,6 +165,8 @@ def _mountpoint_of(dev):
 
 def mounted():
     """Seznam připojených obrazů: dicts(dev, image, backing, mount, sources)."""
+    if plat.IS_WIN:
+        return _win_mounted()
     rc, out = run(["losetup", "-l", "-J", "-O", "NAME,BACK-FILE"], timeout=10)
     if rc != 0:
         return []
@@ -134,6 +199,8 @@ def mounted():
 
 
 def detach(info):
+    if plat.IS_WIN:
+        return _win_detach(info)
     errors = []
     for src in info["sources"]:
         try:

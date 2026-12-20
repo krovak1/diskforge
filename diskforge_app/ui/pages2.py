@@ -1,5 +1,6 @@
 """Další stránky: datový disk, audio CD (vypálit / převést), DVD-Video (vypálit), DVD → video (H.265, GPU)."""
 import os
+import sys
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
@@ -17,8 +18,9 @@ from .widgets import Card, SettingRow, Toggle, label
 
 
 class JobPage(Page):
-    """Základ stránek s úlohou: tlačítka Start/Zrušit, panel průběhu, tlačítko „Otevřít složku“."""
+    """Základ stránek s úlohou: obsah uprostřed, parametry a tlačítka vpravo, průběh dole uprostřed."""
     kinds = ()
+    side = True
 
     def make_job_bar(self, *buttons):
         self.stop = btn(tr('Zrušit'), "x", "Danger", self.core.cancel_job)
@@ -27,9 +29,12 @@ class JobPage(Page):
         self.open_btn.setVisible(False)
         self._folder = ""
         self.buttons = list(buttons)
-        self.lay.addLayout(row(*buttons, self.stop, self.open_btn, None))
+        self.side_lay.addStretch()
+        for b in (*buttons, self.stop, self.open_btn):
+            self.side_lay.addWidget(b)
         self.jv = JobView()
         self.lay.addWidget(self.jv)
+        self.lay.addStretch()
         self.core.job_finished.connect(self._finished)
 
     def _finished(self, job, ok, msg, res):
@@ -69,28 +74,25 @@ class DataPage(JobPage):
         c.lay.addWidget(self.files)
         self.size_lbl = label("", "Muted")
         c.lay.addWidget(self.size_lbl)
+        self.lay.addWidget(c)
+        self.status = StatusLine()
+        self.lay.addWidget(self.status)
         self.label = QLineEdit()
         self.label.setPlaceholderText(tr('Popisek disku'))
         self.label.setText("DATA")
-        c.lay.addLayout(row(label(tr('Popisek'), "Muted"), self.label, stretch=1))
-        self.lay.addWidget(c)
-        c2 = field_card(tr('Vypalovačka'))
+        self.field(tr('Popisek'), self.label)
         self.drive = DriveCombo(writers_only=True)
         self.drive.currentIndexChanged.connect(self.recalc)
-        c2.lay.addWidget(self.drive)
-        self.status = StatusLine()
-        c2.lay.addWidget(self.status)
+        self.field(tr('Vypalovačka'), self.drive)
         self.speed = speed_combo(core)
-        c2.lay.addLayout(row(label(tr('Rychlost'), "Muted"), self.speed, None))
+        self.field(tr('Rychlost'), self.speed)
         self.t_verify = Toggle(core.c.get("burn_verify"))
         self.t_eject = Toggle(core.c.get("burn_eject"))
-        c2.lay.addWidget(SettingRow(tr('Ověřit po vypálení'), tr('Porovná disk s obrazem bajt po bajtu.'), self.t_verify))
-        c2.lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
-        self.lay.addWidget(c2)
+        self.side_lay.addWidget(SettingRow(tr('Ověřit po vypálení'), tr('Porovná disk s obrazem bajt po bajtu.'), self.t_verify))
+        self.side_lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
         self.go = btn(tr('Vypálit disk'), "burn", "Primary", self.start)
         self.save = btn(tr('Uložit jako ISO…'), "disc", None, self.save_iso)
         self.make_job_bar(self.go, self.save)
-        self.lay.addStretch()
         self.size = 0
         core.drives_changed.connect(self.drive.set_drives)
         self.drive.set_drives(core.drives)
@@ -139,89 +141,53 @@ class DataPage(JobPage):
                                 False, False, False, f, view=self.jv)
 
 
-# =============================================================== Audio CD
+# =============================================================== Audio CD ↔ MP3
 RIP_FORMATS = [("mp3:V0", "MP3 – VBR V0 (nejvyšší kvalita)"), ("mp3:320", "MP3 – 320 kb/s"), ("mp3:192", "MP3 – 192 kb/s"),
                ("mp3:128", "MP3 – 128 kb/s"), ("flac:", "FLAC – bezeztrátově"), ("ogg:", "OGG Vorbis"), ("wav:", "WAV – nekomprimovaně")]
 
 
-class AudioPage(JobPage):
-    title = tr('Audio CD')
-    subtitle = tr('Vypálí MP3, FLAC, OGG nebo WAV jako audio CD – a převede audio CD na MP3, FLAC nebo OGG včetně názvů z internetu.')
-    kinds = ("audio", "arip")
+class AudioBurnPage(JobPage):
+    title = tr('MP3 → Audio CD')
+    subtitle = tr('Vypálí MP3, FLAC, OGG nebo WAV jako audio CD, které přehraje i autorádio nebo věž.')
+    kinds = ("audio",)
 
     def __init__(self, core, win):
         super().__init__(core, win)
         self.durations = {}
-        # ---- vypálit
-        c = field_card(tr('Vypálit audio CD'))
+        c = field_card(tr('Skladby'))
         self.files = FileList(exts=audio.AUDIO_EXT, filter_text=tr('Zvukové soubory') + " (" + " ".join("*" + e for e in audio.AUDIO_EXT) + ")")
         self.files.describer = self.describe
         self.files.changed.connect(self.recalc)
         c.lay.addWidget(self.files)
         self.time_lbl = label("", "Muted")
         c.lay.addWidget(self.time_lbl)
+        self.lay.addWidget(c)
+        self.status = StatusLine()
+        self.lay.addWidget(self.status)
+
         self.a_title = QLineEdit()
         self.a_title.setPlaceholderText(tr('Název disku (CD-Text)'))
         self.a_artist = QLineEdit()
         self.a_artist.setPlaceholderText(tr('Interpret (CD-Text)'))
-        c.lay.addLayout(row(self.a_title, self.a_artist, stretch=0))
+        self.field(tr('Název disku (CD-Text)'), self.a_title)
+        self.field(tr('Interpret (CD-Text)'), self.a_artist)
         self.drive = DriveCombo(writers_only=True)
         self.drive.currentIndexChanged.connect(self.recalc)
-        c.lay.addWidget(self.drive)
-        self.status = StatusLine()
-        c.lay.addWidget(self.status)
+        self.field(tr('Vypalovačka'), self.drive)
         self.speed = speed_combo(core)
-        c.lay.addLayout(row(label(tr('Rychlost'), "Muted"), self.speed, None))
+        self.field(tr('Rychlost'), self.speed)
         self.t_gap = Toggle(core.c.get("audio_gap"))
         self.t_dummy = Toggle(False)
         self.t_eject = Toggle(core.c.get("burn_eject"))
-        c.lay.addWidget(SettingRow(tr('Dvousekundová pauza mezi skladbami'), tr('Vypnutím vznikne bezmezerové CD (živá alba, DJ mixy).'), self.t_gap))
-        c.lay.addWidget(SettingRow(tr('Zkušební průchod'), tr('Simuluje vypalování bez zápisu (jen kontrola).'), self.t_dummy))
-        c.lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
-        self.lay.addWidget(c)
+        self.side_lay.addWidget(SettingRow(tr('Dvousekundová pauza mezi skladbami'), tr('Vypnutím vznikne bezmezerové CD (živá alba, DJ mixy).'), self.t_gap))
+        self.side_lay.addWidget(SettingRow(tr('Zkušební průchod'), tr('Simuluje vypalování bez zápisu (jen kontrola).'), self.t_dummy))
+        self.side_lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
         self.go = btn(tr('Vypálit audio CD'), "burn", "Primary", self.start_burn)
-        self.lay.addLayout(row(self.go, None))
-
-        # ---- převést
-        c2 = field_card(tr('Audio CD → soubory'))
-        self.rdrive = DriveCombo()
-        self.rdrive.currentIndexChanged.connect(self.rstatus)
-        c2.lay.addWidget(self.rdrive)
-        self.rstat = StatusLine()
-        c2.lay.addWidget(self.rstat)
-        self.album = QLineEdit()
-        self.album.setPlaceholderText(tr('Album'))
-        self.artist = QLineEdit()
-        self.artist.setPlaceholderText(tr('Interpret'))
-        c2.lay.addLayout(row(self.album, self.artist, stretch=0))
-        self.year = ""
-        self.genre = ""
-        self.cands = []
-        self.cand_combo = QComboBox()
-        self.cand_combo.currentIndexChanged.connect(self.apply_cand)
-        self.cand_combo.setVisible(False)
-        self.lookup_btn = btn(tr('Načíst skladby a vyhledat názvy'), "search", None, self.lookup)
-        c2.lay.addLayout(row(self.lookup_btn, self.cand_combo, None, stretch=1))
-        self.tracks = table([tr('Č.'), tr('Název'), tr('Interpret'), tr('Délka')], stretch_col=1)
-        self.tracks.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
-        self.tracks.setMinimumHeight(180)
-        c2.lay.addWidget(self.tracks)
-        self.fmt = QComboBox()
-        for k, t in RIP_FORMATS:
-            self.fmt.addItem(t, k)
-        self.fmt.setCurrentIndex(max(0, self.fmt.findData(core.c.get("audio_fmt"))))
-        self.outdir = QLineEdit(os.path.join(os.path.dirname(core.c.get("image_dir")), "Hudba"))
-        c2.lay.addLayout(row(label(tr('Formát'), "Muted"), self.fmt, None))
-        c2.lay.addLayout(row(label(tr('Složka'), "Muted"), self.outdir, btn(tr('Procházet…'), "folder", None, self.browse), stretch=1))
-        self.lay.addWidget(c2)
-        self.rgo = btn(tr('Převést disk na soubory'), "download", "Primary", self.start_rip)
-        self.make_job_bar(self.rgo)
-        self.lay.addStretch()
-        core.drives_changed.connect(self.set_drives)
-        self.set_drives(core.drives)
+        self.make_job_bar(self.go)
+        core.drives_changed.connect(self.drive.set_drives)
+        self.drive.set_drives(core.drives)
         self.recalc()
 
-    # ----- vypálit
     def describe(self, p):
         d = self.durations.get(p)
         if d is None:
@@ -269,14 +235,66 @@ class AudioPage(JobPage):
         c = self.core.c
         c.set("audio_gap", self.t_gap.isChecked())
         c.set("burn_eject", self.t_eject.isChecked())
-        self.core.start_job("audio", tr('Audio CD'), tasks.task_audio_burn, paths, d["dev"], self.speed.currentData(),
+        self.core.start_job("audio", tr('MP3 → Audio CD'), tasks.task_audio_burn, paths, d["dev"], self.speed.currentData(),
                             2.0 if self.t_gap.isChecked() else 0.0, self.a_title.text(), self.a_artist.text(),
                             self.t_dummy.isChecked(), self.t_eject.isChecked(), view=self.jv)
 
-    # ----- převést
-    def set_drives(self, lst):
-        self.drive.set_drives(lst)
-        self.rdrive.set_drives(lst)
+    def on_busy(self, busy):
+        super().on_busy(busy)
+        if not busy:
+            self.recalc()
+
+
+class AudioRipPage(JobPage):
+    title = tr('Audio CD → MP3')
+    subtitle = tr('Převede audio CD na MP3, FLAC, OGG nebo WAV; názvy skladeb najde na internetu (MusicBrainz, GnuDB).')
+    kinds = ("arip",)
+
+    def __init__(self, core, win):
+        super().__init__(core, win)
+        self.year = ""
+        self.genre = ""
+        self.cands = []
+        c = field_card(tr('Skladby na disku'))
+        self.cand_combo = QComboBox()
+        self.cand_combo.currentIndexChanged.connect(self.apply_cand)
+        self.cand_combo.setVisible(False)
+        self.lookup_btn = btn(tr('Načíst skladby a vyhledat názvy'), "search", "Primary", self.lookup)
+        c.lay.addLayout(row(self.lookup_btn, self.cand_combo, None, stretch=1))
+        self.tracks = table([tr('Č.'), tr('Název'), tr('Interpret'), tr('Délka')], stretch_col=1)
+        self.tracks.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.tracks.setMinimumHeight(240)
+        c.lay.addWidget(self.tracks)
+        self.lay.addWidget(c)
+        self.rstat = StatusLine()
+        self.lay.addWidget(self.rstat)
+
+        self.rdrive = DriveCombo()
+        self.rdrive.currentIndexChanged.connect(self.rstatus)
+        self.field(tr('Mechanika'), self.rdrive)
+        self.album = QLineEdit()
+        self.album.setPlaceholderText(tr('Album'))
+        self.artist = QLineEdit()
+        self.artist.setPlaceholderText(tr('Interpret'))
+        self.field(tr('Album'), self.album)
+        self.field(tr('Interpret'), self.artist)
+        self.fmt = QComboBox()
+        for k, t in RIP_FORMATS:
+            self.fmt.addItem(tr(t), k)
+        self.fmt.setCurrentIndex(max(0, self.fmt.findData(core.c.get("audio_fmt"))))
+        self.field(tr('Formát'), self.fmt)
+        self.outdir = QLineEdit(os.path.join(os.path.dirname(core.c.get("image_dir")), "Hudba" if sys.platform != "win32" else "Music"))
+        out_row = QWidget()
+        orl = QHBoxLayout(out_row)
+        orl.setContentsMargins(0, 0, 0, 0)
+        orl.addWidget(self.outdir, 1)
+        orl.addWidget(btn("", "folder", None, self.browse))
+        self.field(tr('Složka'), out_row)
+        self.rgo = btn(tr('Převést disk na soubory'), "download", "Primary", self.start_rip)
+        self.make_job_bar(self.rgo)
+        core.drives_changed.connect(self.rdrive.set_drives)
+        core.drives_changed.connect(lambda *_: self.rstatus())
+        self.rdrive.set_drives(core.drives)
         self.rstatus()
 
     def rstatus(self, *_):
@@ -366,13 +384,12 @@ class AudioPage(JobPage):
     def on_busy(self, busy):
         super().on_busy(busy)
         if not busy:
-            self.recalc()
             self.rstatus()
 
 
-# =============================================================== DVD-Video
+# =============================================================== MP4 → DVD Video
 class VideoPage(JobPage):
-    title = tr('DVD-Video')
+    title = tr('MP4 → DVD Video')
     subtitle = tr('Vypálí filmy z MP4, AVI, MKV a dalších na DVD, které přehraje obyčejný DVD přehrávač.')
     kinds = ("video",)
 
@@ -387,28 +404,26 @@ class VideoPage(JobPage):
         self.info_lbl = label("", "Muted", wrap=True)
         c.lay.addWidget(self.info_lbl)
         self.lay.addWidget(c)
-        c2 = field_card(tr('Disk'))
+        self.status = StatusLine()
+        self.lay.addWidget(self.status)
         self.label = QLineEdit("DVD_VIDEO")
+        self.field(tr('Popisek'), self.label)
         self.std = QComboBox()
         self.std.addItem(tr('PAL (Evropa)'), "pal")
         self.std.addItem(tr('NTSC (USA, Japonsko)'), "ntsc")
         self.std.setCurrentIndex(max(0, self.std.findData(core.c.get("dvd_standard"))))
-        c2.lay.addLayout(row(label(tr('Popisek'), "Muted"), self.label, label(tr('Norma'), "Muted"), self.std, stretch=1))
+        self.field(tr('Norma'), self.std)
         self.drive = DriveCombo(writers_only=True)
         self.drive.currentIndexChanged.connect(self.recalc)
-        c2.lay.addWidget(self.drive)
-        self.status = StatusLine()
-        c2.lay.addWidget(self.status)
+        self.field(tr('Vypalovačka'), self.drive)
         self.t_verify = Toggle(core.c.get("burn_verify"))
         self.t_eject = Toggle(core.c.get("burn_eject"))
-        c2.lay.addWidget(SettingRow(tr('Ověřit po vypálení'), "", self.t_verify))
-        c2.lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
-        c2.lay.addWidget(label(tr('Disk se přehraje od začátku bez nabídky; filmy následují za sebou. Kódování trvá zhruba tak dlouho jako film.'), "Muted", wrap=True))
-        self.lay.addWidget(c2)
+        self.side_lay.addWidget(SettingRow(tr('Ověřit po vypálení'), "", self.t_verify))
+        self.side_lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
+        self.side_lay.addWidget(label(tr('Disk se přehraje od začátku bez nabídky; filmy následují za sebou. Kódování trvá zhruba tak dlouho jako film.'), "Muted", wrap=True))
         self.go = btn(tr('Vypálit DVD-Video'), "burn", "Primary", self.start)
         self.save = btn(tr('Uložit jako ISO…'), "disc", None, self.save_iso)
         self.make_job_bar(self.go, self.save)
-        self.lay.addStretch()
         core.drives_changed.connect(self.drive.set_drives)
         self.drive.set_drives(core.drives)
         self.recalc()
@@ -465,25 +480,25 @@ class VideoPage(JobPage):
             return
         if not confirm(self, tr('Vypálit disk?'), tr('Videa se překódují a zapíšou na DVD v mechanice {dev}. Zápis nelze vrátit zpět.').format(dev=d["dev"]), tr('Vypálit')):
             return
-        self.core.start_job("video", tr('DVD-Video'), tasks.task_video_dvd, files, lab, d["dev"], self.std.currentData(), "auto",
+        self.core.start_job("video", tr('MP4 → DVD Video'), tasks.task_video_dvd, files, lab, d["dev"], self.std.currentData(), "auto",
                             self.t_verify.isChecked(), self.t_eject.isChecked(), False, "", view=self.jv)
 
     def save_iso(self):
         files, lab = self._args()
         f, _ = QFileDialog.getSaveFileName(self, tr('Uložit jako ISO'), os.path.join(self.core.c.get("image_dir"), lab + ".iso"), "ISO (*.iso)")
         if f:
-            self.core.start_job("video", tr('DVD-Video → ISO'), tasks.task_video_dvd, files, lab, "", self.std.currentData(), "auto",
+            self.core.start_job("video", tr('MP4 → DVD Video → ISO'), tasks.task_video_dvd, files, lab, "", self.std.currentData(), "auto",
                                 False, False, False, f, view=self.jv)
 
 
-# =============================================================== DVD → video
+# =============================================================== DVD → MP4
 PROFILE_NAMES = {"balanced": tr('Vyvážená kvalita (H.265, MP4)'), "small": tr('Malý soubor (H.265, MKV)'),
                  "archive": tr('Archivace (H.265, vysoká kvalita)'), "compat": tr('Nejlepší kompatibilita (H.264, MP4)'),
                  "fast": tr('Rychlá komprese (H.264)'), "custom": tr('— Vlastní nastavení —')}
 
 
 class DvdRipPage(JobPage):
-    title = tr('DVD → video')
+    title = tr('DVD → MP4')
     subtitle = tr('Převede DVD (disk, ISO nebo složku VIDEO_TS) na MP4 nebo MKV s H.265 / H.264 – i na grafické kartě (AMD, NVIDIA, Intel).')
     kinds = ("dvdrip",)
 
@@ -496,8 +511,9 @@ class DvdRipPage(JobPage):
         self.source.setPlaceholderText(tr('Disk v mechanice, soubor ISO nebo složka VIDEO_TS'))
         self.source.textChanged.connect(lambda *_: self._clear_titles())
         self.b_drive = btn(tr('Mechanika'), "disc", None, self.pick_drive)
-        src.lay.addLayout(row(self.source, self.b_drive, btn("ISO…", "file", None, self.pick_iso),
-                              btn(tr('Složka…'), "folder", None, self.pick_dir), stretch=0))
+        src.lay.addWidget(self.source)
+        src.lay.addLayout(row(self.b_drive, btn("ISO…", "file", None, self.pick_iso),
+                              btn(tr('Složka…'), "folder", None, self.pick_dir), None))
         self.scan_btn = btn(tr('Načíst tituly'), "search", "Primary", self.scan)
         src.lay.addLayout(row(self.scan_btn, None))
         self.tbl = table([tr('Převést'), tr('Titul'), tr('Délka'), tr('Velikost')], stretch_col=1)
@@ -508,7 +524,6 @@ class DvdRipPage(JobPage):
         src.lay.addWidget(self.warn)
         self.lay.addWidget(src)
 
-        s = field_card(tr('Nastavení převodu'))
         self.profile = QComboBox()
         for k, t in PROFILE_NAMES.items():
             self.profile.addItem(t, k)
@@ -528,8 +543,8 @@ class DvdRipPage(JobPage):
         self.crf_lbl = label("", "Muted")
         self.crf.valueChanged.connect(lambda v: self.crf_lbl.setText(f"{v}  " + (tr('(vyšší kvalita)') if v <= 20 else tr('(menší soubor)') if v >= 28 else "")))
         self.preset = QComboBox()
-        for p in ("veryfast", "faster", "fast", "medium", "slow", "slower"):
-            self.preset.addItem(p, p)
+        for p_ in ("veryfast", "faster", "fast", "medium", "slow", "slower"):
+            self.preset.addItem(p_, p_)
         self.res = QComboBox()
         for k, t in (("original", tr('Původní')), ("720p", "720p"), ("576p", "576p"), ("480p", "480p")):
             self.res.addItem(t, k)
@@ -543,26 +558,32 @@ class DvdRipPage(JobPage):
         self.t_all_audio = Toggle(False)
         self.t_subs = Toggle(False)
         for lab_, w in ((tr('Profil'), self.profile), (tr('Kodek'), self.codec), (tr('Kontejner'), self.cont), (tr('Kodér'), self.gpu)):
-            s.lay.addLayout(row(label(lab_, "Muted"), w, None))
-        s.lay.addWidget(self.gpu_note)
-        s.lay.addLayout(row(label(tr('Kvalita (CRF)'), "Muted"), self.crf, self.crf_lbl, stretch=1))
+            self.field(lab_, w)
+        self.side_lay.addWidget(self.gpu_note)
+        crf_row = QWidget()
+        crl = QHBoxLayout(crf_row)
+        crl.setContentsMargins(0, 0, 0, 0)
+        crl.addWidget(self.crf, 1)
+        crl.addWidget(self.crf_lbl)
+        self.field(tr('Kvalita (CRF)'), crf_row)
         for lab_, w in ((tr('Rychlost kódování'), self.preset), (tr('Rozlišení'), self.res), (tr('Odstranění prokládání'), self.deint),
                         (tr('Zvuk'), self.audio_m)):
-            s.lay.addLayout(row(label(lab_, "Muted"), w, None))
-        s.lay.addWidget(SettingRow(tr('Všechny zvukové stopy'), tr('Jinak se převede jen první (obvykle původní jazyk nebo dabing).'), self.t_all_audio))
-        s.lay.addWidget(SettingRow(tr('Titulky'), tr('Jen u MKV a jen textové; obrázkové titulky z DVD se do MP4 přenést nedají.'), self.t_subs))
-        self.lay.addWidget(s)
-        o = field_card(tr('Výstup'))
+            self.field(lab_, w)
+        self.side_lay.addWidget(SettingRow(tr('Všechny zvukové stopy'), tr('Jinak se převede jen první (obvykle původní jazyk nebo dabing).'), self.t_all_audio))
+        self.side_lay.addWidget(SettingRow(tr('Titulky'), tr('Jen u MKV a jen textové; obrázkové titulky z DVD se do MP4 přenést nedají.'), self.t_subs))
         self.name = QLineEdit()
         self.name.setPlaceholderText(tr('Název souboru (nechte prázdné pro název disku)'))
-        self.outdir = QLineEdit(c.get("conv_out_dir") or os.path.join(os.path.expanduser("~"), "Videa"))
-        o.lay.addLayout(row(label(tr('Název'), "Muted"), self.name, stretch=1))
-        o.lay.addLayout(row(label(tr('Složka'), "Muted"), self.outdir, btn(tr('Procházet…'), "folder", None, self.browse), stretch=1))
-        self.lay.addWidget(o)
+        self.outdir = QLineEdit(c.get("conv_out_dir") or os.path.join(os.path.expanduser("~"), "Videos" if sys.platform == "win32" else "Videa"))
+        self.field(tr('Název'), self.name)
+        out_row = QWidget()
+        orl = QHBoxLayout(out_row)
+        orl.setContentsMargins(0, 0, 0, 0)
+        orl.addWidget(self.outdir, 1)
+        orl.addWidget(btn("", "folder", None, self.browse))
+        self.field(tr('Složka'), out_row)
         self.go = btn(tr('Převést'), "dvdrip", "Primary", self.start)
         self.go.setEnabled(False)
         self.make_job_bar(self.go)
-        self.lay.addStretch()
 
         self.codec.setCurrentIndex(max(0, self.codec.findData(c.get("conv_codec"))))
         self.cont.setCurrentIndex(max(0, self.cont.findData(c.get("conv_container"))))
@@ -709,7 +730,7 @@ class DvdRipPage(JobPage):
             self.toast(tr('Zaškrtněte aspoň jeden titul.'), "warn")
             return
         st = self.settings()
-        self.core.start_job("dvdrip", tr('DVD → video'), tasks.task_dvd_to_video, self.source.text().strip(),
+        self.core.start_job("dvdrip", tr('DVD → MP4'), tasks.task_dvd_to_video, self.source.text().strip(),
                             self.outdir.text().strip(), vts, st, self.gpu.currentData(), self.name.text().strip(), view=self.jv)
 
     def on_busy(self, busy):

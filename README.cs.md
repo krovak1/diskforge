@@ -65,3 +65,7 @@ V Dolphinu (KDE) a Nemo (Cinnamon) přibude v nabídce pravého tlačítka **Př
 Testy: `python3 tests/test_core.py`, `QT_QPA_PLATFORM=offscreen python3 tests/test_gui.py`, `python3 tests/test_i18n.py`.
 
 Licence: GPL-3.0-or-later.
+
+## Windows
+
+Stáhněte `DiskForge-X.Y.Z-setup.exe` z Releases (sestaví GitHub Actions, ffmpeg je přibalený). Vypalování používá Windows IMAPI2, připojení ISO systém (`Mount-DiskImage`). Omezení na Windows: žádný CD-Text ani nastavení mezer u audio CD, vypalování bez ukazatele průběhu (jen uplynulý čas), bez zkušebního průchodu, nelze vytvářet BIN/CUE ani MDF/NRG a vypálení DVD-Video vyžaduje `dvdauthor.exe` ve složce `tools`. Windows verze je nová a na skutečném hardwaru zatím neověřená.

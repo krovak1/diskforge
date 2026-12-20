@@ -107,6 +107,7 @@ ICONS.update({
     "convert": '<path d="M4 8h13M13.5 4.5 17 8l-3.5 3.5M20 16H7M10.5 12.5 7 16l3.5 3.5"/>',
     "data": '<path d="M12 3.5 4 7.5v9l8 4 8-4v-9z"/><path d="M4 7.5l8 4 8-4M12 11.5v9"/>',
     "audio": '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+    "audiorip": '<path d="M9 15V5l9-2v10"/><circle cx="6.5" cy="15" r="2.5"/><circle cx="15.5" cy="13" r="2.5"/><path d="M12 19.5v2m0 0 -2-2m2 2 2-2"/>',
     "video": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M3 15h18M8 5v14M16 5v14"/>',
     "dvdrip": '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="m10.5 8.2 4 2.3-4 2.3zM8 20h8M12 16.5V20"/>',
     "search": '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
@@ -116,7 +117,7 @@ ICONS.update({
 NAV_COLORS = {
     "home": "#14b8a6", "disc": "#3b82f6", "download": "#22c55e", "burn": "#f97316", "copy": "#a855f7",
     "library": "#eab308", "tools": "#06b6d4", "log": "#ec4899", "settings": "#94a3b8",
-    "data": "#f43f5e", "audio": "#d946ef", "video": "#ef4444", "dvdrip": "#84cc16",
+    "data": "#f43f5e", "audio": "#d946ef", "audiorip": "#38bdf8", "video": "#ef4444", "dvdrip": "#84cc16",
 }
 
 
@@ -185,6 +186,7 @@ QLabel#H3 {{ font-size: 14px; font-weight: 650; }}
 QLabel#Muted, QLabel[muted="true"] {{ color: {t['muted']}; }}
 QLabel#Big {{ font-size: 34px; font-weight: 750; }}
 #Card {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 14px; }}
+#SidePanel {{ background: {t['side']}; border-left: 1px solid {t['border']}; }}
 #Card2 {{ background: {t['surface2']}; border: 1px solid {t['border']}; border-radius: 12px; }}
 #Hero {{ border-radius: 18px; border: 1px solid {t['border']}; }}
 QPushButton {{ background: {t['surface2']}; border: 1px solid {t['border']}; border-radius: 9px;

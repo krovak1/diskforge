@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 – 2026-12-20
+- Three-panel layout on all job pages: navigation | content | parameters (right panel)
+- Progress ring is hidden until a job runs, smaller, with percentage
+- "Audio CD" split into "MP3 → Audio CD" and "Audio CD → MP3"; "DVD-Video" is now "MP4 → DVD Video", "DVD → video" is "DVD → MP4"
+- Windows version (installer built by GitHub Actions: PyInstaller + NSIS, IMAPI2 burning, ISO mounting, audio CD reading, AMF/QSV/NVENC); untested on real Windows
+
 ## 2.0.0 – 2026-12-20
 - Renamed from VirtualDrive to DiskForge (settings and catalog are taken over automatically)
 - Complete redesign in the Strážce / Čistič look (dark, light, Mussel), colored sidebar icons, animated disc

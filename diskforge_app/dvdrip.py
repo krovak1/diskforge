@@ -3,6 +3,7 @@ import contextlib
 import os
 import re
 
+from . import plat
 from .i18n import tr
 from .images import human_size
 from .procs import run, which
@@ -93,6 +94,8 @@ def opened(source):
     try:
         if os.path.isdir(source):
             root = source
+        elif plat.IS_WIN and re.fullmatch(r"[A-Za-z]:\\?", source.strip()):
+            root = source.strip()[:2] + "\\"            # mechanika s DVD má písmeno jednotky – žádné připojování
         elif source.startswith("/dev/"):
             root = drives.mountpoint(source)
             if not root:

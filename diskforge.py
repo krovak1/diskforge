@@ -52,6 +52,8 @@ def ensure_deps():
     missing = _missing()
     if not missing:
         return True
+    if sys.platform == "win32":
+        return False
     if os.environ.get("DISKFORGE_DEPS_TRIED"):
         return False
     from diskforge_app.procs import distro_family
@@ -81,7 +83,8 @@ def main():
     from PyQt6.QtNetwork import QLocalServer, QLocalSocket
     from PyQt6.QtWidgets import QApplication
 
-    name = f"diskforge-{os.getuid()}"
+    import getpass
+    name = "diskforge-" + (str(os.getuid()) if hasattr(os, "getuid") else getpass.getuser())
     sock = QLocalSocket()
     sock.connectToServer(name)
     if sock.waitForConnected(400):

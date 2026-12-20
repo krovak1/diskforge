@@ -1,6 +1,7 @@
 """Stránky aplikace."""
 import os
 import shutil
+import sys
 import time
 
 from PyQt6.QtCore import Qt, QUrl
@@ -183,40 +184,43 @@ class MountsPage(Page):
 class RipPage(Page):
     title = tr('Vytvořit obraz z disku')
     subtitle = tr('Přečte CD, DVD nebo Blu-ray do souboru ISO (data) nebo BIN/CUE (audio a smíšené disky).')
+    side = True
 
     def __init__(self, core, win):
         super().__init__(core, win)
-        c = field_card(tr('Zdroj'))
+        self.status = StatusLine()
+        self.lay.addWidget(self.status)
         self.drive = DriveCombo()
         self.drive.currentIndexChanged.connect(self.update_status)
-        c.lay.addWidget(self.drive)
-        self.status = StatusLine()
-        c.lay.addWidget(self.status)
-        self.lay.addWidget(c)
-
-        c2 = field_card(tr('Cíl a možnosti'))
+        self.field(tr('Zdroj'), self.drive)
         self.name = QLineEdit()
         self.name.setPlaceholderText(tr('Název souboru (nechte prázdné pro název disku)'))
         self.outdir = QLineEdit(core.c.get("image_dir"))
-        c2.lay.addLayout(row(label(tr('Název'), "Muted"), self.name, stretch=1))
-        c2.lay.addLayout(row(label(tr('Složka'), "Muted"), self.outdir, btn(tr('Procházet…'), "folder", None, self.browse), stretch=1))
+        self.field(tr('Název'), self.name)
+        out_row = QWidget()
+        orl = QHBoxLayout(out_row)
+        orl.setContentsMargins(0, 0, 0, 0)
+        orl.addWidget(self.outdir, 1)
+        orl.addWidget(btn("", "folder", None, self.browse))
+        self.field(tr('Složka'), out_row)
         self.fmt = QComboBox()
         for k, t in (("auto", tr('Automaticky')), ("iso", "ISO"), ("bincue", "BIN/CUE")):
             self.fmt.addItem(t, k)
         self.fmt.setCurrentIndex(max(0, self.fmt.findData(core.c.get("rip_format"))))
-        c2.lay.addLayout(row(label(tr('Formát'), "Muted"), self.fmt, None))
+        self.field(tr('Formát'), self.fmt)
         self.t_skip = Toggle(core.c.get("rip_skip_errors"))
         self.t_trim = Toggle(core.c.get("rip_trim"))
         self.t_hash = Toggle(core.c.get("rip_checksum"))
-        c2.lay.addWidget(SettingRow(tr('Přeskočit nečitelné sektory'), tr('Poškozené místo se doplní nulami a čtení pokračuje.'), self.t_skip))
-        c2.lay.addWidget(SettingRow(tr('Oříznout na velikost disku'), tr('Odstraní přebytečné nuly na konci obrazu.'), self.t_trim))
-        c2.lay.addWidget(SettingRow(tr('Spočítat kontrolní součet'), tr('SHA-256 se uloží do katalogu.'), self.t_hash))
-        self.lay.addWidget(c2)
+        self.side_lay.addWidget(SettingRow(tr('Přeskočit nečitelné sektory'), tr('Poškozené místo se doplní nulami a čtení pokračuje.'), self.t_skip))
+        self.side_lay.addWidget(SettingRow(tr('Oříznout na velikost disku'), tr('Odstraní přebytečné nuly na konci obrazu.'), self.t_trim))
+        self.side_lay.addWidget(SettingRow(tr('Spočítat kontrolní součet'), tr('SHA-256 se uloží do katalogu.'), self.t_hash))
 
         self.go = btn(tr('Vytvořit obraz'), "download", "Primary", self.start)
         self.stop = btn(tr('Zrušit'), "x", "Danger", core.cancel_job)
         self.stop.setVisible(False)
-        self.lay.addLayout(row(self.go, self.stop, None))
+        self.side_lay.addStretch()
+        self.side_lay.addWidget(self.go)
+        self.side_lay.addWidget(self.stop)
         self.jv = JobView()
         self.lay.addWidget(self.jv)
         self.lay.addStretch()
@@ -260,6 +264,7 @@ class RipPage(Page):
 class BurnPage(Page):
     title = tr('Vypálit obraz')
     subtitle = tr('Zapíše ISO nebo BIN/CUE na prázdný disk a ověří výsledek.')
+    side = True
 
     def __init__(self, core, win):
         super().__init__(core, win)
@@ -274,13 +279,12 @@ class BurnPage(Page):
         self.img_info = label("", "Muted", wrap=True)
         c.lay.addWidget(self.img_info)
         self.lay.addWidget(c)
+        self.status = StatusLine()
+        self.lay.addWidget(self.status)
 
-        c2 = field_card(tr('Vypalovačka'))
         self.drive = DriveCombo(writers_only=True)
         self.drive.currentIndexChanged.connect(self.update_status)
-        c2.lay.addWidget(self.drive)
-        self.status = StatusLine()
-        c2.lay.addWidget(self.status)
+        self.field(tr('Vypalovačka'), self.drive)
         self.speed = QComboBox()
         self.speed.addItem(tr('Nejvyšší možná'), "auto")
         for s in (2, 4, 8, 16, 24, 32, 48):
@@ -290,19 +294,21 @@ class BurnPage(Page):
         self.mode.addItem(tr('Disc-at-once (doporučeno)'), "sao")
         self.mode.addItem(tr('Track-at-once'), "tao")
         self.mode.setCurrentIndex(max(0, self.mode.findData(core.c.get("burn_mode"))))
-        c2.lay.addLayout(row(label(tr('Rychlost'), "Muted"), self.speed, label(tr('Režim'), "Muted"), self.mode, None))
+        self.field(tr('Rychlost'), self.speed)
+        self.field(tr('Režim'), self.mode)
         self.t_verify = Toggle(core.c.get("burn_verify"))
         self.t_eject = Toggle(core.c.get("burn_eject"))
         self.t_dummy = Toggle(False)
-        c2.lay.addWidget(SettingRow(tr('Ověřit po vypálení'), tr('Porovná disk s obrazem bajt po bajtu.'), self.t_verify))
-        c2.lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
-        c2.lay.addWidget(SettingRow(tr('Zkušební průchod'), tr('Simuluje vypalování bez zápisu (jen kontrola).'), self.t_dummy))
-        self.lay.addWidget(c2)
+        self.side_lay.addWidget(SettingRow(tr('Ověřit po vypálení'), tr('Porovná disk s obrazem bajt po bajtu.'), self.t_verify))
+        self.side_lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
+        self.side_lay.addWidget(SettingRow(tr('Zkušební průchod'), tr('Simuluje vypalování bez zápisu (jen kontrola).'), self.t_dummy))
 
         self.go = btn(tr('Vypálit'), "burn", "Primary", self.start)
         self.stop = btn(tr('Zrušit'), "x", "Danger", core.cancel_job)
         self.stop.setVisible(False)
-        self.lay.addLayout(row(self.go, self.stop, None))
+        self.side_lay.addStretch()
+        self.side_lay.addWidget(self.go)
+        self.side_lay.addWidget(self.stop)
         self.jv = JobView()
         self.lay.addWidget(self.jv)
         self.lay.addStretch()
@@ -363,29 +369,28 @@ class BurnPage(Page):
 class CopyPage(Page):
     title = tr('Kopírovat disk')
     subtitle = tr('Přečte zdrojový disk, vyzve vás k vložení prázdného a vypálí kopii.')
+    side = True
 
     def __init__(self, core, win):
         super().__init__(core, win)
-        c = field_card(tr('Mechaniky'))
+        self.status = StatusLine()
+        self.lay.addWidget(self.status)
+        self.hint = label(tr('Máte-li jen jednu mechaniku, aplikace po přečtení disk vysune a vyzve vás k vložení prázdného.'), "Muted", wrap=True)
+        self.lay.addWidget(self.hint)
         self.src = DriveCombo()
         self.dst = DriveCombo(writers_only=True)
-        c.lay.addWidget(label(tr('Zdroj (čtený disk)'), "Muted"))
-        c.lay.addWidget(self.src)
-        c.lay.addWidget(label(tr('Cíl (vypalovačka)'), "Muted"))
-        c.lay.addWidget(self.dst)
-        self.status = StatusLine()
-        c.lay.addWidget(self.status)
-        self.hint = label(tr('Máte-li jen jednu mechaniku, aplikace po přečtení disk vysune a vyzve vás k vložení prázdného.'), "Muted", wrap=True)
-        c.lay.addWidget(self.hint)
+        self.field(tr('Zdroj (čtený disk)'), self.src)
+        self.field(tr('Cíl (vypalovačka)'), self.dst)
         self.t_keep = Toggle(core.c.get("copy_keep_image"))
         self.t_verify = Toggle(True)
-        c.lay.addWidget(SettingRow(tr('Ponechat také obraz'), tr('Uloží ISO do složky s obrazy.'), self.t_keep))
-        c.lay.addWidget(SettingRow(tr('Ověřit kopii'), "", self.t_verify))
-        self.lay.addWidget(c)
+        self.side_lay.addWidget(SettingRow(tr('Ponechat také obraz'), tr('Uloží ISO do složky s obrazy.'), self.t_keep))
+        self.side_lay.addWidget(SettingRow(tr('Ověřit kopii'), "", self.t_verify))
         self.go = btn(tr('Zkopírovat disk'), "copy", "Primary", self.start)
         self.stop = btn(tr('Zrušit'), "x", "Danger", core.cancel_job)
         self.stop.setVisible(False)
-        self.lay.addLayout(row(self.go, self.stop, None))
+        self.side_lay.addStretch()
+        self.side_lay.addWidget(self.go)
+        self.side_lay.addWidget(self.stop)
         self.jv = JobView()
         self.lay.addWidget(self.jv)
         self.lay.addStretch()
@@ -662,7 +667,14 @@ class LogPage(Page):
 
 
 # =============================================================== Nastavení
-TOOLS = [  # nástroj, k čemu, balíček (fedora/debian/arch)
+if sys.platform == "win32":
+    TOOLS = [  # ve Windows: ffmpeg a dvdauthor jsou přibalené v instalaci
+        ("ffmpeg", tr('převody zvuku a videa'), "ffmpeg"),
+        ("ffprobe", tr('zjištění délky souborů'), "ffmpeg"),
+        ("dvdauthor", tr('vytvoření DVD-Video'), "dvdauthor"),
+    ]
+else:
+  TOOLS = [  # nástroj, k čemu, balíček (fedora/debian/arch)
     ("udisksctl", tr('připojení obrazů'), "udisks2"),
     ("xorriso", tr('vypalování a ISO'), "xorriso"),
     ("cdrdao", tr('BIN/CUE a audio disky'), "cdrdao"),

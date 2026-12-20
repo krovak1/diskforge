@@ -191,15 +191,16 @@ class RingProgress(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w = self.width()
-        m = 14
+        pw = 14 if w >= 150 else max(7, int(w * 0.085))
+        m = pw
         r = QRectF(m, m, w - 2 * m, w - 2 * m)
-        p.setPen(QPen(qc("surface2"), 14, cap=Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(qc("surface2"), pw, cap=Qt.PenCapStyle.RoundCap))
         p.drawEllipse(r)
         g = QConicalGradient(r.center(), 90)
         g.setColorAt(0, qc("accent"))
         g.setColorAt(0.5, qc("accent2"))
         g.setColorAt(1, qc("accent"))
-        p.setPen(QPen(QBrush(g), 14, cap=Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(QBrush(g), pw, cap=Qt.PenCapStyle.RoundCap))
         if self._indeterminate:
             p.drawArc(r, int((90 - self._phase) * 16), int(-80 * 16))
         else:
@@ -213,7 +214,7 @@ class RingProgress(QWidget):
         p.setFont(f)
         txt = self.center_text or ("…" if self._indeterminate else f"{int(round(self._value * 100))} %")
         p.drawText(QRectF(0, w * 0.32, w, w * 0.25), Qt.AlignmentFlag.AlignCenter, txt)
-        f.setPixelSize(max(11, int(w * 0.058)))
+        f.setPixelSize(max(9, int(w * 0.058)))
         f.setWeight(QFont.Weight.Normal)
         p.setFont(f)
         p.setPen(qc("muted"))

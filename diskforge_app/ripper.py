@@ -4,6 +4,7 @@ import os
 import re
 import time
 
+from . import plat
 from .i18n import tr
 from .images import Cancelled, iso_pvd
 from .procs import Throttle, run, stream, which
@@ -25,17 +26,17 @@ def choose_format(drive, wanted="auto"):
 
 
 def rip_iso(src, out, on_progress=None, cancel=None, skip_errors=True, trim=True, want_hash=True,
-            chunk_sectors=128, max_bad=5000, retries=2, pread=os.pread):
+            chunk_sectors=128, max_bad=5000, retries=2, pread=plat.pread):
     """Přečte disk (nebo soubor) do ISO. Nečitelné sektory nahradí nulami (pokud skip_errors).
 
     on_progress(done, total, speed_bytes_per_s). Vrací dict: bytes, bad, bad_ranges, sha256.
     """
     try:
-        fd = os.open(src, os.O_RDONLY)
+        fd = plat.open_device(plat.raw_path(src))
     except OSError as e:
         raise RipError(tr('Nelze otevřít {dev}: {err}').format(dev=src, err=e.strerror or e))
     try:
-        total = os.lseek(fd, 0, os.SEEK_END)
+        total = plat.fd_size(fd)
         if total <= 0:
             raise RipError(tr('V mechanice není datový disk (nebo má nulovou velikost). U audio CD zvolte BIN/CUE.'))
         if trim:
@@ -127,6 +128,8 @@ def _rm(path):
 
 def rip_bincue(dev, base, on_text=None, cancel=None, tick=None):
     """Přečte celý disk po sektorech do BIN/CUE přes cdrdao (+ toc2cue). base = cesta bez přípony."""
+    if plat.IS_WIN:
+        raise RipError(tr('Vytvoření BIN/CUE není ve Windows k dispozici. Datové disky ukládejte jako ISO, audio CD převeďte na soubory.'))
     if not which("cdrdao"):
         raise RipError(tr('Pro BIN/CUE chybí nástroj „cdrdao“. Nainstalujte balíček „cdrdao“.'))
     folder, name = os.path.split(base)

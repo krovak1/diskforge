@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 
+from . import plat
 from .i18n import tr
 from .images import Cancelled, safe_name, unique_path
 from .procs import run, stream, which
@@ -94,6 +95,17 @@ def to_wav(src, dst, duration=0, on_progress=None, cancel=None):
     return dst
 
 
+def to_pcm(src, dst, duration=0, on_progress=None, cancel=None):
+    """Skladba → surové PCM 44,1 kHz / 16 bit / stereo doplněné na celé sektory (pro IMAPI2 ve Windows)."""
+    ffmpeg_run(["ffmpeg", "-y", "-i", src, "-vn", "-ac", "2", "-ar", "44100", "-f", "s16le", dst],
+               duration, on_progress, None, cancel)
+    size = os.path.getsize(dst)
+    if size % 2352:
+        with open(dst, "ab") as f:
+            f.write(bytes(2352 - size % 2352))
+    return dst
+
+
 def _cdtext(s):
     """CD-Text je jen Latin-1 a bez uvozovek."""
     s = (s or "").replace('"', "'").replace("\\", "/")
@@ -132,6 +144,15 @@ TRACK_LINE = re.compile(r"^\s*(\d+)\.\s+(\d+)\s+\[")
 
 def read_toc(dev):
     """Obsah audio CD: dict(tracks=[(č., délka, začátek)], leadout) v sektorech (z cdparanoia -Q)."""
+    if plat.IS_WIN:
+        from . import winplat
+        toc = winplat.read_toc(dev)
+        if not toc:
+            raise AudioError(tr('V mechanice není audio CD (nebo ho nelze přečíst).'))
+        keep = [t for t, is_data in zip(toc["tracks"], toc["data"]) if not is_data]
+        if not keep:
+            raise AudioError(tr('V mechanice není audio CD (nebo ho nelze přečíst).'))
+        return {"tracks": keep, "leadout": toc["leadout"]}
     from .cddb import parse_toc
     exe = cdparanoia()
     if not exe:
@@ -146,6 +167,33 @@ def read_toc(dev):
 def list_tracks(dev):
     """[(číslo, sektorů)] audio stop."""
     return [(n, ln) for n, ln, _b in read_toc(dev)["tracks"]]
+
+
+def _win_rip_track(dev, lba, sectors, wav, tick, cancel, reader_cls=None):
+    """Windows: přečte stopu přes IOCTL_CDROM_RAW_READ a uloží jako WAV. Vrací (rc, zrušeno)."""
+    import struct
+    from . import winplat
+    reader = (reader_cls or winplat.AudioReader)(dev)
+    try:
+        size = sectors * 2352
+        with open(wav, "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 36 + size) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16)
+                    + b"data" + struct.pack("<I", size))
+            pos = 0
+            while pos < sectors:
+                if cancel and cancel():
+                    return 1, True
+                n = min(24, sectors - pos)
+                try:
+                    f.write(reader.read(lba + pos, n))
+                except OSError:
+                    f.write(bytes(n * 2352))        # nečitelné místo → ticho (bez opravy chyb jako cdparanoia)
+                pos += n
+                if tick:
+                    tick()
+    finally:
+        reader.close()
+    return 0, False
 
 
 def encode_args(fmt, quality):
@@ -163,7 +211,8 @@ def rip_tracks(dev, outdir, fmt="mp3", quality="V0", album="", artist="", on_pro
     os.makedirs(folder, exist_ok=True)
     tmpdir = tmpdir or os.path.join(folder, ".tmp")
     os.makedirs(tmpdir, exist_ok=True)
-    exe = cdparanoia()
+    exe = None if plat.IS_WIN else cdparanoia()
+    begins = {num: b for num, _ln, b in read_toc(dev)["tracks"]} if plat.IS_WIN else {}
     files, n = [], len(tracks)
     try:
         for i, (num, sectors) in enumerate(tracks):
@@ -177,7 +226,10 @@ def rip_tracks(dev, outdir, fmt="mp3", quality="V0", album="", artist="", on_pro
             def tk(wav=wav, want=want, i=i):
                 if on_progress and os.path.exists(wav):
                     on_progress((i + min(os.path.getsize(wav) / want, 1.0) * 0.8) / n)
-            rc, cancelled = stream([exe, "-d", dev, "-q", str(num), wav], lambda l: on_text and on_text(l), cancel, tk)
+            if plat.IS_WIN:
+                rc, cancelled = _win_rip_track(dev, begins[num], sectors, wav, tk, cancel)
+            else:
+                rc, cancelled = stream([exe, "-d", dev, "-q", str(num), wav], lambda l: on_text and on_text(l), cancel, tk)
             if cancelled:
                 raise Cancelled()
             if rc != 0 or not os.path.exists(wav):

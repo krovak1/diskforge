@@ -65,3 +65,7 @@ Dolphin (KDE) and Nemo (Cinnamon) get **Mount image**, **Burn to disc**, **Calcu
 Tests: `python3 tests/test_core.py`, `QT_QPA_PLATFORM=offscreen python3 tests/test_gui.py`, `python3 tests/test_i18n.py`.
 
 License: GPL-3.0-or-later.
+
+## Windows
+
+Download `DiskForge-X.Y.Z-setup.exe` from Releases (built by GitHub Actions; ffmpeg is bundled). Burning uses Windows IMAPI2, ISO mounting uses the system (`Mount-DiskImage`). Limits on Windows: no CD-Text and no per-track gap control on audio CDs, no burn progress (elapsed time only), no dummy run, no BIN/CUE or MDF/NRG creation, and DVD-Video burning needs `dvdauthor.exe` in the `tools` folder. The Windows version is new and has not been verified on real hardware yet.

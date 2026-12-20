@@ -1,10 +1,16 @@
 """Spouštění externích programů: jednorázově i s průběžným výstupem a zrušením."""
 import os
+import queue
 import re
-import select
 import shutil
 import subprocess
+import threading
 import time
+
+from . import plat
+
+if plat.IS_WIN and plat.tools_dir():       # přibalené ffmpeg, dvdauthor… mají přednost
+    os.environ["PATH"] = plat.tools_dir() + os.pathsep + os.environ.get("PATH", "")
 
 ENV = dict(os.environ, LC_ALL="C", LANG="C", LANGUAGE="C")
 _SPLIT = re.compile(rb"[\r\n]+")
@@ -18,7 +24,8 @@ def run(cmd, timeout=30, env=None, cwd=None):
     """Vrátí (návratový kód, výstup). Chybějící program = (127, zpráva)."""
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=env or ENV, cwd=cwd, errors="replace")
+                           env=env or ENV, cwd=cwd, errors="replace", stdin=subprocess.DEVNULL,
+                           creationflags=plat.NO_WINDOW)
     except FileNotFoundError:
         return 127, f"{cmd[0]}: command not found"
     except subprocess.TimeoutExpired:
@@ -33,35 +40,42 @@ def stream(cmd, on_text, cancel=None, tick=None, cwd=None, env=None):
     """
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
-                             env=env or ENV, cwd=cwd, stdin=subprocess.DEVNULL)
-    except FileNotFoundError:
+                             env=env or ENV, cwd=cwd, stdin=subprocess.DEVNULL, creationflags=plat.NO_WINDOW)
+    except (FileNotFoundError, OSError):
         on_text(f"{cmd[0]}: command not found")
         return 127, False
-    fd = p.stdout.fileno()
+    q = queue.Queue()
+
+    def reader():                       # čtení v samostatném vlákně: funguje stejně na Linuxu i Windows
+        try:
+            while True:
+                data = os.read(p.stdout.fileno(), 8192)
+                if not data:
+                    break
+                q.put(data)
+        except OSError:
+            pass
+        q.put(None)
+    threading.Thread(target=reader, daemon=True).start()
     buf = b""
     cancelled = False
-    while True:
-        r, _, _ = select.select([fd], [], [], 0.25)
-        if r:
-            data = os.read(fd, 8192)
-            if not data:
-                break
+    done = False
+    while not done:
+        try:
+            data = q.get(timeout=0.25)
+        except queue.Empty:
+            data = b""
+        else:
+            if data is None:
+                done = True
+                data = b""
+        if data:
             buf += data
             parts = _SPLIT.split(buf)
             buf = parts.pop()
             for part in parts:
                 if part.strip():
                     on_text(part.decode("utf-8", "replace").strip())
-        else:
-            if p.poll() is not None and not r:
-                # proces skončil a nic dalšího nepřijde
-                try:
-                    rest = os.read(fd, 8192)
-                except OSError:
-                    rest = b""
-                if not rest:
-                    break
-                buf += rest
         if tick:
             tick()
         if cancel and cancel() and not cancelled:
@@ -84,6 +98,23 @@ def stream(cmd, on_text, cancel=None, tick=None, cwd=None, env=None):
 
 def pkexec_hint():
     return "pkexec" if which("pkexec") else "sudo"
+
+
+def powershell(script, timeout=60, on_text=None, cancel=None):
+    """Spustí skript ve Windows PowerShellu (zakódovaný, bez problémů s uvozovkami). Vrací (kód, výstup)."""
+    import base64
+    head = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ProgressPreference='SilentlyContinue';"
+    enc = base64.b64encode((head + script).encode("utf-16-le")).decode()
+    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc]
+    if on_text is None:
+        return run(cmd, timeout=timeout)
+    lines = []
+
+    def on_line(t):
+        lines.append(t)
+        on_text(t)
+    rc, cancelled = stream(cmd, on_line, cancel)
+    return (-1 if cancelled else rc), "\n".join(lines)
 
 
 def distro_family():

@@ -4,7 +4,7 @@ import os
 import shutil
 import time
 
-from . import audio, burner, drives, dvdrip, dvdvideo, transcode, images, mkiso, ripper
+from . import plat, audio, burner, drives, dvdrip, dvdvideo, transcode, images, mkiso, ripper
 from .config import CACHE_DIR
 from .i18n import tr
 from .images import Cancelled, human_size, safe_name, unique_base, unique_path
@@ -21,6 +21,11 @@ def _rate_text(done, total, speed):
     if speed and left > 1:
         s += " · " + tr('zbývá {t}').format(t=human_time(left))
     return s
+
+
+def _busy(ctl):
+    """Windows (IMAPI2) nehlásí průběh zápisu – ukazujeme aspoň uplynulý čas."""
+    return lambda sec: ctl.progress(None, tr('Vypaluji… {t}').format(t=human_time(sec)))
 
 
 def disc_name(info):
@@ -95,7 +100,7 @@ def task_burn(ctl, image, dev, speed="auto", mode="sao", verify=True, eject_afte
 
     ctl.log(tr('Vypaluji {img} na {dev}…').format(img=os.path.basename(image), dev=dev))
     burner.burn(image, dev, speed, mode, dummy, eject_after and not do_verify and not dummy,
-                on_progress=on_prog, on_text=ctl.log, cancel=ctl.cancelled)
+                on_progress=on_prog, on_text=ctl.log, cancel=ctl.cancelled, on_busy=_busy(ctl))
     msg = tr('Vypalování dokončeno.')
     if dummy:
         return {"message": tr('Testovací vypálení proběhlo bez chyb (nic nebylo zapsáno).'), "verified": None}
@@ -242,6 +247,42 @@ def task_data(ctl, items, label, dev="", speed="auto", mode="sao", verify=True, 
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _win_audio_burn(ctl, files, infos, total, dev, drive, eject_after):
+    from . import winplat
+    if drive.get("kind") != "cd":
+        raise TaskError(tr('Audio CD lze vypálit jen na CD-R nebo CD-RW.'))
+    if total > audio.CD_MAX_SECONDS + 1:
+        raise TaskError(tr('Skladby jsou dlouhé {t} min, na CD se vejde nejvýše 80 minut.').format(t=int(total // 60)))
+    tmp = _tmpdir("audio-")
+    try:
+        pcms, done = [], 0.0
+        for n, (f, inf) in enumerate(zip(files, infos), 1):
+            ctl.log(tr('Převádím {name}').format(name=os.path.basename(f)))
+            pcm = os.path.join(tmp, f"{n:02d}.pcm")
+            base = done / max(total, 1)
+
+            def pr(fr, inf=inf, base=base, n=n):
+                ctl.progress(0.4 * (base + fr * inf["duration"] / max(total, 1)),
+                             tr('Převádím skladby… {n}/{m}').format(n=n, m=len(files)))
+            audio.to_pcm(f, pcm, inf["duration"], pr, ctl.cancelled)
+            done += inf["duration"]
+            pcms.append(pcm)
+        ctl.log(tr('Vypaluji audio CD ({n} skladeb, {t})…').format(n=len(pcms), t=audio.fmt_time(total)))
+        ctl.log(tr('Windows nezapisuje CD-Text a vkládá mezi skladby dvousekundové pauzy.'))
+
+        def on_track(i):
+            ctl.progress(0.4 + 0.6 * (i - 1) / len(pcms), tr('Zapisuji skladbu {n} z {m}').format(n=i, m=len(pcms)))
+        rc, out, cancelled = winplat.run_burn_script(winplat.audio_burn_script(dev, pcms, eject_after), dev,
+                                                     ctl.log, ctl.cancelled, on_track=on_track)
+        if cancelled:
+            raise Cancelled()
+        if rc != 0 or "DF:DONE" not in out:
+            raise TaskError(tr('Vypalování selhalo. {tail}').format(tail=winplat.friendly(out, dev)))
+        return {"message": tr('Audio CD bylo vypáleno ({n} skladeb, {t}).').format(n=len(pcms), t=audio.fmt_time(total))}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def task_audio_burn(ctl, files, dev, speed="auto", gap=2.0, title="", performer="", dummy=False, eject_after=True):
     """Audio CD ze souborů MP3/FLAC/WAV/OGG… (cdrdao, CD-Text)."""
     files = [f for f in files if os.path.exists(f)]
@@ -254,6 +295,8 @@ def task_audio_burn(ctl, files, dev, speed="auto", gap=2.0, title="", performer=
     level, text = burner.check_media(drive, int(total * audio.CD_BYTES_PER_SEC), True)
     if level != "ok":
         raise TaskError(text)
+    if plat.IS_WIN:
+        return _win_audio_burn(ctl, files, infos, total, dev, drive, eject_after)
     if drive.get("kind") != "cd":
         raise TaskError(tr('Audio CD lze vypálit jen na CD-R nebo CD-RW.'))
     if total > audio.CD_MAX_SECONDS + 1:

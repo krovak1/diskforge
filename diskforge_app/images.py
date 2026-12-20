@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 
+from . import plat
 from .config import CACHE_DIR
 from .i18n import tr
 from .procs import Throttle, run, which
@@ -67,9 +68,9 @@ def iso_pvd(path_or_fd):
     fd = path_or_fd
     try:
         if not isinstance(path_or_fd, int):
-            fd = os.open(path_or_fd, os.O_RDONLY)
+            fd = plat.open_device(path_or_fd)
             opened = True
-        data = os.pread(fd, 2048, 16 * 2048)
+        data = plat.pread(fd, 2048, 16 * 2048)
     except OSError:
         return None
     finally:
@@ -158,6 +159,57 @@ def checksum(path, algo="sha256", on_progress=None, cancel=None):
     return h.hexdigest()
 
 
+# způsob uložení datových sektorů ve stopách CUE: (velikost sektoru, posun dat)
+SECTOR_LAYOUT = {"MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24), "MODE1/2048": (2048, 0),
+                 "MODE2/2048": (2048, 0), "MODE1/2336": (2336, 16), "MODE2/2336": (2336, 8)}
+
+
+def _msf(text):
+    m, s, f = (int(x) for x in text.split(":"))
+    return (m * 60 + s) * 75 + f
+
+
+def cue_to_iso(cue, out, cancel=None):
+    """Vlastní převod BIN/CUE → ISO (první datová stopa) bez externích nástrojů. Vrací počet sektorů."""
+    try:
+        text = open(cue, encoding="utf-8", errors="ignore").read()
+    except OSError:
+        raise RuntimeError(tr('Soubor s daty odkazovaný v CUE neexistuje.'))
+    cur_file, tracks = None, []
+    for line in text.splitlines():
+        m = re.match(r'\s*FILE\s+(?:"([^"]+)"|(\S+))', line, re.I)
+        if m:
+            cur_file = find_ci(os.path.join(os.path.dirname(cue), m.group(1) or m.group(2)))
+            continue
+        m = re.match(r"\s*TRACK\s+(\d+)\s+(\S+)", line, re.I)
+        if m:
+            tracks.append({"file": cur_file, "mode": m.group(2).upper(), "start": None})
+            continue
+        m = re.match(r"\s*INDEX\s+01\s+(\d+:\d+:\d+)", line, re.I)
+        if m and tracks and tracks[-1]["start"] is None:
+            tracks[-1]["start"] = _msf(m.group(1))
+    idx = next((i for i, t in enumerate(tracks) if t["mode"] in SECTOR_LAYOUT and t["start"] is not None), None)
+    if idx is None:
+        raise RuntimeError(tr('Obraz neobsahuje datovou stopu (jen audio?).'))
+    t = tracks[idx]
+    if not t["file"] or not os.path.exists(t["file"]):
+        raise RuntimeError(tr('Soubor s daty odkazovaný v CUE neexistuje.'))
+    ssize, skip = SECTOR_LAYOUT[t["mode"]]
+    total = os.path.getsize(t["file"]) // ssize
+    end = next((n["start"] for n in tracks[idx + 1:] if n["file"] == t["file"] and n["start"] is not None), total)
+    count = max(0, min(end, total) - t["start"])
+    with open(t["file"], "rb") as src, open(out, "wb") as dst:
+        src.seek(t["start"] * ssize)
+        for i in range(count):
+            if cancel and i % 2048 == 0 and cancel():
+                raise Cancelled()
+            raw = src.read(ssize)
+            if len(raw) < ssize:
+                break
+            dst.write(raw[skip:skip + 2048])
+    return count
+
+
 def prepare(image, on_text=None):
     """Vrátí cestu k ISO, které jde připojit nebo vypálit. CUE/MDF/NRG se převedou do cache."""
     ext = os.path.splitext(image)[1].lower()
@@ -167,12 +219,23 @@ def prepare(image, on_text=None):
             image, ext = cue, ".cue"
         else:
             return image
+    if plat.IS_WIN and ext in (".mdf", ".nrg"):
+        raise RuntimeError(tr('Formáty MDF a NRG ve Windows nejsou podporované. Převeďte je na ISO.'))
+    if plat.IS_WIN and ext in (".img", ".udf"):         # Windows připojí jen soubory s příponou .iso
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        out = os.path.join(CACHE_DIR, os.path.splitext(os.path.basename(image))[0] + ".iso")
+        if not (os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(image)):
+            _link_or_copy(image, out)
+        return out
     if ext not in CONVERT_TOOLS:
         return image
     os.makedirs(CACHE_DIR, exist_ok=True)
     stem = os.path.splitext(os.path.basename(image))[0]
     out = os.path.join(CACHE_DIR, stem + ".iso")
     if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(image):
+        return out
+    if ext == ".cue" and not which("bchunk"):
+        cue_to_iso(image, out)
         return out
     tool, pkg = CONVERT_TOOLS[ext]
     exe = which(tool)
@@ -199,6 +262,16 @@ def prepare(image, on_text=None):
         if rc != 0 or not os.path.exists(out):
             raise RuntimeError(outp.strip()[-300:] or tr('Převod se nezdařil.'))
     return out
+
+
+def _link_or_copy(src, dst):
+    import shutil
+    try:
+        if os.path.exists(dst):
+            os.unlink(dst)
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
 
 
 def scan_dir(root, max_depth=4, limit=2000):

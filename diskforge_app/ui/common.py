@@ -56,14 +56,23 @@ def pick_folder(parent, start=""):
     return QFileDialog.getExistingDirectory(parent, tr('Vyberte složku'), start or os.path.expanduser("~"))
 
 
+SIDE_WIDTH = 340
+
+
 class Page(QWidget):
+    """Základ stránky. Při side = True má tři panely: navigace | obsah | parametry (self.side vpravo)."""
     title = ""
     subtitle = ""
+    side = False
 
     def __init__(self, core, win):
         super().__init__()
         self.core, self.win = core, win
-        outer = QVBoxLayout(self)
+        if self.side:
+            outer = QHBoxLayout(self)
+            outer.setSpacing(0)
+        else:
+            outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -77,7 +86,37 @@ class Page(QWidget):
             if self.subtitle:
                 self.lay.addWidget(label(self.subtitle, "Muted", wrap=True))
         self.scroll.setWidget(inner)
-        outer.addWidget(self.scroll)
+        outer.addWidget(self.scroll, 1)
+        if self.side:
+            self.panel = QFrame()
+            self.panel.setObjectName("SidePanel")
+            self.panel.setFixedWidth(SIDE_WIDTH)
+            pl = QVBoxLayout(self.panel)
+            pl.setContentsMargins(0, 0, 0, 0)
+            sc = QScrollArea()
+            sc.setWidgetResizable(True)
+            sc.setFrameShape(QFrame.Shape.NoFrame)
+            sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            w = QWidget()
+            w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+            self.side_lay = QVBoxLayout(w)
+            self.side_lay.setContentsMargins(20, 30, 20, 24)
+            self.side_lay.setSpacing(12)
+            self.side_lay.addWidget(label(tr('Parametry'), "H2"))
+            sc.setWidget(w)
+            pl.addWidget(sc)
+            outer.addWidget(self.panel)
+
+    def field(self, text, widget):
+        """Popisek nad ovládacím prvkem v pravém panelu."""
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
+        v.addWidget(label(text, "Muted"))
+        v.addWidget(widget)
+        self.side_lay.addWidget(box)
+        return widget
 
     def toast(self, text, kind="info"):
         self.core.toast.emit(text, kind)
@@ -126,7 +165,8 @@ class DriveCombo(QComboBox):
         super().__init__(parent)
         self.writers_only = writers_only
         self.drives = []
-        self.setMinimumWidth(320)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(16)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_drives(self, drives):
@@ -153,18 +193,18 @@ class DriveCombo(QComboBox):
 
 
 class JobView(Card):
-    """Panel průběhu: kruh, stav, protokol. Pages ho navazují na Job přes bind()."""
+    """Průběh úlohy: malý kruh s procenty, stav a protokol. Schovaný, dokud nic neběží."""
 
     def __init__(self, parent=None):
         super().__init__(parent=parent)
         top = QHBoxLayout()
-        top.setSpacing(22)
-        self.ring = RingProgress(150)
-        self.ring.sub_text = tr('připraveno')
+        top.setSpacing(16)
+        self.ring = RingProgress(96)
+        self.ring.set_value(0.0)
         top.addWidget(self.ring)
         col = QVBoxLayout()
         col.addStretch()
-        self.title = label(tr('Připraveno'), "H2")
+        self.title = label("", "H2")
         self.status = label("", "Muted", wrap=True)
         col.addWidget(self.title)
         col.addWidget(self.status)
@@ -175,34 +215,35 @@ class JobView(Card):
         self.console.setObjectName("Console")
         self.console.setReadOnly(True)
         self.console.setMaximumBlockCount(600)
-        self.console.setMinimumHeight(120)
-        self.console.setMaximumHeight(170)
+        self.console.setMinimumHeight(110)
+        self.console.setMaximumHeight(160)
         self.lay.addWidget(self.console)
         self.job = None
+        self.setVisible(False)
 
     def reset(self):
         self.console.clear()
         self.ring.center_text = ""
-        self.ring.sub_text = tr('připraveno')
         self.ring.set_value(0.0)
-        self.title.setText(tr('Připraveno'))
-        self.status.setText("")
+        self.job = None
+        self.setVisible(False)
 
     def bind(self, job):
         self.job = job
         self.console.clear()
         self.ring.center_text = ""
-        self.ring.sub_text = tr('probíhá')
+        self.ring.sub_text = ""
         self.ring.set_value(None)
         self.title.setText(job.title)
         self.status.setText(tr('Spouštím…'))
+        self.setVisible(True)
         job.progress.connect(self._progress)
         job.line.connect(self._line)
         job.done.connect(self._done)
 
     def _progress(self, frac, text):
         self.ring.set_value(frac)
-        self.ring.center_text = "" if frac is not None else (tr('…'))
+        self.ring.center_text = ""
         self.status.setText(text)
 
     def _line(self, text):
@@ -212,7 +253,6 @@ class JobView(Card):
         cancelled = bool(res and res.get("cancelled"))
         self.ring.set_value(1.0 if ok else 0.0)
         self.ring.center_text = "✓" if ok else ("—" if cancelled else "✕")
-        self.ring.sub_text = tr('hotovo') if ok else (tr('zrušeno') if cancelled else tr('chyba'))
         self.title.setText(tr('Hotovo') if ok else (tr('Zrušeno') if cancelled else tr('Nepodařilo se')))
         self.status.setText(msg)
         self.job = None
@@ -269,17 +309,21 @@ class FileList(QWidget):
         self.list.dropped.connect(self.add)
         self.list.model().rowsMoved.connect(lambda *_: self.changed.emit())
         lay.addWidget(self.list)
-        row = QHBoxLayout()
+        row = QHBoxLayout()                      # dvě řady, ať se tlačítka vejdou i do užšího prostředního panelu
         row.setSpacing(8)
         row.addWidget(btn(add_text or tr('Přidat soubory…'), "plus", None, self.pick_files))
         if allow_dirs:
             row.addWidget(btn(tr('Přidat složku…'), "folder", None, self.pick_dir))
-        row.addWidget(btn(tr('Odebrat'), "trash", None, self.remove_selected))
-        row.addWidget(btn("▲", None, None, lambda: self.move(-1)))
-        row.addWidget(btn("▼", None, None, lambda: self.move(1)))
         row.addStretch()
-        row.addWidget(btn(tr('Vyčistit'), "x", None, self.clear))
         lay.addLayout(row)
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(btn(tr('Odebrat'), "trash", None, self.remove_selected))
+        row2.addWidget(btn("▲", None, None, lambda: self.move(-1)))
+        row2.addWidget(btn("▼", None, None, lambda: self.move(1)))
+        row2.addStretch()
+        row2.addWidget(btn(tr('Vyčistit'), "x", None, self.clear))
+        lay.addLayout(row2)
 
     def paths(self):
         return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())]
