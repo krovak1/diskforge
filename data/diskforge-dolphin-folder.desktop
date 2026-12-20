@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=isofolder;
+X-KDE-Priority=TopLevel
+X-KDE-StartupNotify=false
+Icon=diskforge
+
+[Desktop Action isofolder]
+Name=Create ISO from this folder
+Name[cs]=Vytvořit ISO z této složky
+Icon=diskforge
+Exec=diskforge --iso-from-folder %f

@@ -1,0 +1,94 @@
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["README.md", "README.cs.md", "CHANGELOG.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg dvdauthor cdparanoia genisoimage cdrdao xorriso python3-pyqt6 python3-pyqt6.qtsvg libegl1 libgl1
+      - run: |
+          for t in tests/test_*.py; do QT_QPA_PLATFORM=offscreen python3 "$t"; done
+
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "v=$(python3 -c "import re;print(re.search(r'VERSION = \"([^\"]+)\"', open('diskforge_app/config.py').read()).group(1))")" >> "$GITHUB_OUTPUT"
+
+  deb:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+
+  rpm:
+    needs: test
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: dnf install -y rpm-build python3 tar gzip findutils
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: rpm, path: "dist/*.rpm" }
+
+  arch:
+    needs: test
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm base-devel python git
+      - uses: actions/checkout@v4
+      - run: |
+          useradd -m builder
+          chown -R builder .
+          su builder -c "bash build.sh"
+      - uses: actions/upload-artifact@v4
+        with: { name: arch, path: "dist/*.pkg.tar.zst" }
+
+  release:
+    needs: [version, deb, rpm, arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: ls -la out
+      - name: Odstranit z vydání staré soubory, které už se nesestavují
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.v }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | while read -r n; do
+            [ -f "out/$n" ] || gh release delete-asset "$TAG" "$n" -R "$GITHUB_REPOSITORY" -y
+          done || true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.v }}
+          target_commitish: ${{ github.sha }}
+          name: DiskForge ${{ needs.version.outputs.v }}
+          files: out/*
+          overwrite_files: true
+          generate_release_notes: true

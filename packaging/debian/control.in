@@ -1,0 +1,15 @@
+Package: diskforge
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: Marek Chromý <marekchromy@seznam.cz>
+Depends: python3, python3-pyqt6, python3-pyqt6.qtsvg, udisks2, util-linux, xorriso, cdrdao, ffmpeg, dvdauthor, cdparanoia, pkexec | policykit-1
+Recommends: genisoimage, bchunk, eject, libnotify-bin
+Suggests: mdf2iso, nrg2iso
+Homepage: https://github.com/krovak1/diskforge
+Description: DiskForge – virtual drive and disc burning for Linux
+ Mounts ISO, IMG, BIN/CUE, MDF and NRG images as virtual discs without root,
+ creates images from CD/DVD/Blu-ray, burns images with verification, copies
+ discs, erases rewritable discs, builds an ISO from a folder, calculates
+ checksums and keeps a catalog of your images.

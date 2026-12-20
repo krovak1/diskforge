@@ -1,7 +1,8 @@
-dist/
-build/
 __pycache__/
 *.pyc
-*.rpm
+dist/
+build/
 *.deb
-*.pkg.tar.*
+*.rpm
+*.pkg.tar.zst
+.pytest_cache/

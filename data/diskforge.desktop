@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=DiskForge
+GenericName=Virtual drive and disc burning
+GenericName[cs]=Virtuální mechanika a vypalování
+Comment=Mount ISO images, create images from discs and burn them
+Comment[cs]=Připojení obrazů ISO, vytváření obrazů z disků a jejich vypalování
+Exec=diskforge %F
+Icon=diskforge
+Terminal=false
+Categories=System;Utility;AudioVideo;DiscBurning;
+MimeType=application/x-cd-image;application/x-iso9660-image;application/x-cue;application/x-raw-disk-image;
+Keywords=iso;cd;dvd;bluray;burn;mount;virtual drive;image;cue;bin;nrg;mdf;
+Keywords[cs]=iso;cd;dvd;vypalování;obraz;virtuální mechanika;připojit;
+StartupWMClass=diskforge
+Actions=Burn;Rip;
+
+[Desktop Action Burn]
+Name=Burn an image
+Name[cs]=Vypálit obraz
+Exec=diskforge --burn-page
+
+[Desktop Action Rip]
+Name=Create an image from a disc
+Name[cs]=Vytvořit obraz z disku
+Exec=diskforge --rip

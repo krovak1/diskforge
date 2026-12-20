@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/x-cd-image;application/x-iso9660-image;application/x-cue;application/x-raw-disk-image;
+Actions=mount;burn;checksum;
+X-KDE-Submenu=DiskForge
+X-KDE-Priority=TopLevel
+X-KDE-StartupNotify=false
+Icon=diskforge
+
+[Desktop Action mount]
+Name=Mount image
+Name[cs]=Připojit obraz
+Icon=diskforge
+Exec=diskforge --mount %F
+
+[Desktop Action burn]
+Name=Burn to disc
+Name[cs]=Vypálit na disk
+Icon=media-optical-burn
+Exec=diskforge --burn %f
+
+[Desktop Action checksum]
+Name=Calculate checksum
+Name[cs]=Spočítat kontrolní součet
+Icon=document-edit-sign
+Exec=diskforge --checksum %f

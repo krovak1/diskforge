@@ -1,0 +1,8 @@
+[Nemo Action]
+Name=Mount with DiskForge
+Name[cs]=Připojit pomocí DiskForge
+Comment=Mount the disc image
+Exec=diskforge --mount %F
+Icon-Name=diskforge
+Selection=NotNone
+Extensions=iso;img;bin;cue;mdf;nrg;

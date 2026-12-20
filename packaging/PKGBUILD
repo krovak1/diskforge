@@ -1,0 +1,17 @@
+# Maintainer: Marek Chromý <marekchromy@seznam.cz>
+pkgname=diskforge
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="DiskForge – virtual drive and disc burning for Linux"
+arch=('any')
+url="https://github.com/krovak1/diskforge"
+license=('GPL-3.0-or-later')
+depends=('python' 'python-pyqt6' 'qt6-svg' 'udisks2' 'util-linux' 'polkit' 'libisoburn' 'cdrdao' 'ffmpeg' 'cdparanoia')
+optdepends=('dvdauthor: burning DVD-Video (AUR)' 'cdrtools: ISO for DVD-Video' 'bchunk: BIN/CUE conversion' 'eject: eject discs' 'mdf2iso: MDF images' 'nrg2iso: NRG images' 'libnotify: notifications')
+source=("diskforge-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/diskforge-$pkgver"
+  bash packaging/install-files.sh "$pkgdir"
+}
