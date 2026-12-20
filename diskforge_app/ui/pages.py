@@ -16,7 +16,7 @@ from .common import DriveCombo, JobView, Page, StatusLine, btn, item, pick_folde
 from .core import run_async
 from .dialogs import confirm, info
 from .theme import THEME_NAMES, T, icon, pixmap, qc
-from .widgets import Card, DiscWidget, DropZone, SettingRow, StatCard, Tile, Toggle, label
+from .widgets import Card, DropZone, SettingRow, StatCard, Tile, Toggle, label
 
 IMG_FILTER = None
 
@@ -57,8 +57,6 @@ class OverviewPage(Page):
         hl = QHBoxLayout(hero)
         hl.setContentsMargins(30, 26, 30, 26)
         hl.setSpacing(28)
-        self.disc = DiscWidget(150)
-        hl.addWidget(self.disc)
         col = QVBoxLayout()
         col.setSpacing(6)
         col.addStretch()
@@ -126,11 +124,9 @@ class OverviewPage(Page):
             self.s_drive.set(d["name"], d["text"], "ok" if d["has_media"] else "info")
         self.s_lib.set(str(len(c.catalog.all())), tr('Uložených obrazů.'), "info")
         if c.busy():
-            self.disc.set_state("busy", True)
             self.h_title.setText(tr('Probíhá úloha'))
             self.h_sub.setText(c.job.title)
         else:
-            self.disc.set_state("ok" if not n else "done", False)
             self.h_title.setText(tr('Vše je připraveno'))
             self.h_sub.setText(tr('Připojených obrazů: {n}.').format(n=n) + " " +
                                (tr('Mechanik: {m}.').format(m=len(c.drives))))

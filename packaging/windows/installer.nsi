@@ -22,6 +22,15 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "Czech"
 !insertmacro MUI_LANGUAGE "English"
 
+!macro ASSOC EXT
+  WriteRegStr HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn" "" "Vypálit pomocí DiskForge"
+  WriteRegStr HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn" "Icon" "$INSTDIR\diskforge.ico"
+  WriteRegStr HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn\command" "" '"$INSTDIR\DiskForge.exe" --burn "%1"'
+!macroend
+!macro UNASSOC EXT
+  DeleteRegKey HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn"
+!macroend
+
 Section "DiskForge"
   SetOutPath "$INSTDIR"
   File /r "..\..\dist\DiskForge\*.*"
@@ -31,11 +40,6 @@ Section "DiskForge"
   CreateShortcut "$SMPROGRAMS\DiskForge\DiskForge.lnk" "$INSTDIR\DiskForge.exe" "" "$INSTDIR\diskforge.ico"
   CreateShortcut "$DESKTOP\DiskForge.lnk" "$INSTDIR\DiskForge.exe" "" "$INSTDIR\diskforge.ico"
   ; Kontextová nabídka: ISO / IMG / BIN / CUE / MDF / NRG
-  !macro ASSOC EXT
-    WriteRegStr HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn" "" "Vypálit pomocí DiskForge"
-    WriteRegStr HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn" "Icon" "$INSTDIR\diskforge.ico"
-    WriteRegStr HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn\command" "" '"$INSTDIR\DiskForge.exe" --burn "%1"'
-  !macroend
   !insertmacro ASSOC "iso"
   !insertmacro ASSOC "img"
   !insertmacro ASSOC "cue"
@@ -55,9 +59,6 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\DiskForge\DiskForge.lnk"
   RMDir "$SMPROGRAMS\DiskForge"
   Delete "$DESKTOP\DiskForge.lnk"
-  !macro UNASSOC EXT
-    DeleteRegKey HKCR "SystemFileAssociations\.${EXT}\shell\DiskForgeBurn"
-  !macroend
   !insertmacro UNASSOC "iso"
   !insertmacro UNASSOC "img"
   !insertmacro UNASSOC "cue"
