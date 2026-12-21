@@ -228,7 +228,7 @@ def _output_ok(dst, duration):
 
 
 def gpu_works(gpu, codec="h265"):
-    """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravů rozměrů jako u DVD) + kontrola dekódování."""
+    """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravou rozměrů jako u DVD) + kontrola dekódování."""
     if gpu == "cpu":
         return True
     cache = _gpu_cache.setdefault("ok", {})
@@ -257,7 +257,7 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
         gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec)), "cpu")
     elif gpu != "cpu" and (gpu not in avail or not gpu_works(gpu, codec)):
         if on_text:
-            on_text(tr('Kodér {g} neprešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
+            on_text(tr('Kodér {g} nepřešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
         gpu = "cpu"
     tried = [gpu] + (["cpu"] if gpu != "cpu" else [])
     last_err = None
