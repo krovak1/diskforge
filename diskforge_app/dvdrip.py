@@ -70,12 +70,12 @@ def describe(t):
 
 
 def looks_encrypted(files, max_sectors=512):
-    """Rozpozná zašifrované (CSS) VOB podle příznaku scrambling v PES hlavičkách. Ochranu program neobchází."""
+    """Rozpozná zašifrované (CSS) VOB podle příznaku scrambling v PES hlavičkách nebo chyb čtení. Ochranu program neobchází."""
     try:
         with open(files[0], "rb") as f:
             data = f.read(max_sectors * 2048)
     except OSError:
-        return False
+        return True                    # chyba čtení (typicky chráněný disk bez autorizace mechaniky)
     for off in range(0, len(data) - 2048 + 1, 2048):
         sec = data[off:off + 2048]
         for sid in (b"\x00\x00\x01\xe0", b"\x00\x00\x01\xbd"):
@@ -83,6 +83,19 @@ def looks_encrypted(files, max_sectors=512):
             if p >= 0 and p + 7 < len(sec) and (sec[p + 6] & 0x30):
                 return True
     return False
+
+
+def decodes_cleanly(files, duration=0.0, seconds=20):
+    """Zkusí dekódovat krátký úsek videa. Zašifrovaná nebo poškozená data vyvolají řadu chyb dekodéru."""
+    if not which("ffmpeg"):
+        return True
+    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    if duration > 180:
+        cmd += ["-ss", "60"]
+    cmd += ["-i", files[0], "-map", "0:v:0", "-t", str(seconds), "-f", "null", "-"]
+    rc, out = run(cmd, timeout=90)
+    lines = [ln for ln in out.splitlines() if ln.strip()]
+    return rc == 0 and len(lines) < 5
 
 
 @contextlib.contextmanager
@@ -128,6 +141,6 @@ def scan(source):
             raise DvdError(tr('Na disku nejsou žádné tituly k převodu.'))
         for t in ts:
             t["duration"] = probe_duration(t["files"])
-            t["encrypted"] = looks_encrypted(t["files"])
+            t["encrypted"] = looks_encrypted(t["files"]) or not decodes_cleanly(t["files"], t["duration"])
         ts.sort(key=lambda t: -t["duration"])
         return ts

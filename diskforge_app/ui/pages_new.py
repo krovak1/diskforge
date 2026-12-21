@@ -26,7 +26,7 @@ def _has_video_ts(path):
 
 
 def find_dvd_sources():
-    """[(popisek, zdroj)] – připojená DVD s VIDEO_TS a mechaniky s vložným médiem."""
+    """[(popisek, zdroj)] – připojená DVD s VIDEO_TS a mechaniky s vloženým médiem."""
     found, seen = [], set()
 
     def add(label_, src):
@@ -252,7 +252,7 @@ class DvdRipPage(JobPage):
             enc = [t for t in ts if t.get("encrypted")]
             if enc:
                 self.warn.setVisible(True)
-                self.warn.set("error", tr('Disk je chráněný CSS. DiskForge ochranu neobchází, převod nebude fungovat.'))
+                self.warn.set("error", tr('Obsah disku nelze spolehlivě přečíst (pravděpodobně ochrana proti kopírování CSS nebo chyba čtení). DiskForge ochranu neobchází; převod by vytvořil poškozené video.'))
             elif not ts:
                 self.toast(tr('Na disku nebyly nalezeny tituly.'), "warn")
 
@@ -283,6 +283,11 @@ class DvdRipPage(JobPage):
         outdir = self.outdir.text().strip()
         if not src or not vts:
             self.toast(tr('Načtěte tituly a vyberte aspoň jeden k převodu.'), "warn")
+            return
+        bad = [t for t in self.titles if t["vts"] in vts and t.get("encrypted")]
+        if bad:
+            self.warn.setVisible(True)
+            self.warn.set("error", tr('Vybraný titul nelze spolehlivě přečíst (chráněný disk nebo chyba čtení). Převod by vytvořil poškozené video.'))
             return
         os.makedirs(outdir, exist_ok=True)
         self.core.c.set("conv_profile", self.profile.currentData())
