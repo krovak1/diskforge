@@ -50,7 +50,7 @@ _theme.stylesheet = _stylesheet_with_arrows
 
 # ---- responzivní chování všech stránek -------------------------------------------------
 from PyQt6.QtCore import Qt as _Qt  # noqa: E402
-from PyQt6.QtWidgets import QComboBox as _QComboBox, QWidget as _QWidget  # noqa: E402
+from PyQt6.QtWidgets import QComboBox as _QComboBox, QLabel as _QLabel, QWidget as _QWidget  # noqa: E402
 from . import common as _common  # noqa: E402
 
 _page_init = _common.Page.__init__
@@ -73,11 +73,23 @@ def _responsive_field(self, text, widget):
     return _page_field(self, text, widget)
 
 
+def _wrap_panel_labels(self):
+    """Dlouhé popisky (např. u přepínačů) se zalomí; jinak jejich šířka roztáhne celý panel přes okraj okna."""
+    panel = getattr(self, "panel", None)
+    if panel is None:
+        return
+    for lb in panel.findChildren(_QLabel):
+        if lb.text() and not lb.wordWrap():
+            lb.setWordWrap(True)
+            lb.setMinimumWidth(0)
+
+
 def _responsive_resize(self, e):
     _QWidget.resizeEvent(self, e)
     panel = getattr(self, "panel", None)
     if panel is not None:
         panel.setFixedWidth(290 if self.width() < 1000 else _common.SIDE_WIDTH)
+        _wrap_panel_labels(self)
 
 
 _common.Page.__init__ = _responsive_init
