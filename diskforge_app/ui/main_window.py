@@ -65,8 +65,8 @@ class MainWindow(QMainWindow):
         self.current = "home"
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
-        self.resize(1360, 860)
-        self.setMinimumSize(1120, 720)
+        self.setMinimumSize(980, 640)
+        self._fit_to_screen()
         self._build()
         self._tray()
         core.toast.connect(self.show_toast)
@@ -78,6 +78,24 @@ class MainWindow(QMainWindow):
         if not start_hidden:
             self.show()
 
+    def _fit_to_screen(self):
+        """Výchozí velikost podle obrazovky (na 1920×1080 asi 1690×980), vystředit."""
+        scr = QApplication.primaryScreen()
+        if scr is None:
+            self.resize(1360, 860)
+            return
+        g = scr.availableGeometry()
+        w = max(980, min(1700, int(g.width() * 0.88)))
+        h = max(640, min(1000, int(g.height() * 0.92)))
+        self.resize(w, h)
+        self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        sb = getattr(self, "sidebar", None)
+        if sb is not None:
+            sb.setFixedWidth(250 if self.width() >= 1250 else 214)
+
     def _build(self):
         root = QWidget()
         root.setObjectName("Root")
@@ -86,7 +104,8 @@ class MainWindow(QMainWindow):
         h.setSpacing(0)
         side = QWidget()
         side.setObjectName("Sidebar")
-        side.setFixedWidth(250)
+        side.setFixedWidth(250 if self.width() >= 1250 else 214)
+        self.sidebar = side
         sl = QVBoxLayout(side)
         sl.setContentsMargins(14, 20, 14, 16)
         sl.setSpacing(2)
@@ -222,7 +241,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self, event=None):
         if self.core.busy():
-            if not confirm(self, tr('Ukončit aplikaci?'), tr('Právě probíhá úloha. Ukončení ji přeruší.'), tr('Ukončit'), danger=True):
+            if not confirm(self, tr('Ukončit aplikaci?'), tr('Právě probíhá úkol. Ukončení ji přeruší.'), tr('Ukončit'), danger=True):
                 if event is not None:
                     event.ignore()
                 return
