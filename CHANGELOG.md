@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 – 2026-12-21
+- Data disc: new K3b-style disc structure (medium capacity bar, empty-state drop zone, file-type icons, sizes, context menu / Delete key) and a Dolphin-style file manager (places with icons, breadcrumbs, details / compact / icons views, hidden files, new folder, drag and drop)
+- DVD → MP4: more settings (CRF and bitrate presets, resolution incl. custom, H.264/H.265, MP4/MKV, speed, deinterlacing, audio, subtitles); tolerant VOB joining; finds the inserted disc by itself and re-mounts it by label if the mount disappears
+- DVD → MP4: unreadable or copy-protected (CSS) discs are detected before conversion with a trial decode, so no damaged video is produced (DiskForge still does not circumvent copy protection)
+- GPU encoding: the GPU is used only after a successful test encode and the output is checked for decoding errors, otherwise the conversion falls back to the processor automatically (fixes green / corrupted video from HEVC VAAPI on some AMD cards); frame size aligned to multiples of 16 for hardware encoders
+- UI: drop-down arrows on all combo boxes, responsive layout (window sized to the screen, compact file manager, adaptive side panels, no horizontal scrolling, margin on the right edge of side panels)
+- English translations for all new texts
+
 ## 2.0.1 – 2026-12-20
 - Three-panel layout on all job pages: navigation | content | parameters (right panel)
 - Progress ring is hidden until a job runs, smaller, with percentage
