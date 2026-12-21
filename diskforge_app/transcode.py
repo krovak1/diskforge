@@ -128,7 +128,7 @@ def _video_filters(s, hw_upload):
     if h:
         vf.append(f"scale=-2:{h}:flags=lanczos")
     if hw_upload:
-        vf += ["format=nv12", "hwupload"]
+        vf += ["scale=trunc(iw/16+0.5)*16:trunc(ih/16+0.5)*16", "format=nv12", "hwupload"]    # HW kodéry vyžadují rozměry násobky 16
     return ",".join(vf)
 
 
@@ -201,8 +201,10 @@ def build_command(inputs, dst, s, gpu, title_index=0):
 
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
     avail = detect_gpus(probe=plat.IS_WIN)
-    if gpu == "auto" or gpu not in avail:
-        gpu = avail[0]
+    if gpu == "auto":
+        gpu = "cpu" if not plat.IS_WIN else avail[0]     # na Linuxu dělalo VAAPI porušený obraz → výchozí je CPU
+    elif gpu not in avail:
+        gpu = "cpu"
     tried = [gpu] + (["cpu"] if gpu != "cpu" else [])
     last_err = None
     for g in tried:

@@ -26,7 +26,7 @@ def _has_video_ts(path):
 
 
 def find_dvd_sources():
-    """[(popisek, zdroj)] – připojená DVD s VIDEO_TS a mechaniky s vloženým médiem."""
+    """[(popisek, zdroj)] – připojená DVD s VIDEO_TS a mechaniky s vložným médiem."""
     found, seen = [], set()
 
     def add(label_, src):
@@ -117,10 +117,10 @@ class DvdRipPage(JobPage):
         self.cont.addItem("MP4", "mp4")
         self.cont.addItem("MKV", "mkv")
         self.gpu = QComboBox()
-        self.gpu.addItem(tr('Automaticky (nejrychlejší dostupný)'), "auto")
+        self.gpu.addItem(tr('Automaticky (procesor – nejspolehlivější)'), "auto")
         for g in transcode.detect_gpus(probe=False):
             self.gpu.addItem(transcode.gpu_label(g), g)
-        self.gpu_note = label(tr('Kodér lze změnit; při chybě GPU se převod automaticky dokončí na CPU.'), "Muted", wrap=True)
+        self.gpu_note = label(tr('Procesor je nejspolehlivější. GPU je rychlejší, ale u některých karet může dát poškozený obraz; při chybě se převod dokončí na procesoru.'), "Muted", wrap=True)
         self.crf = QSlider(Qt.Orientation.Horizontal)
         self.crf.setRange(14, 38)
         self.crf_lbl = label("", "Muted")
