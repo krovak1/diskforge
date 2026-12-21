@@ -109,7 +109,7 @@ def _tool(text, slot, checkable=False):
     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
     b.setCheckable(checkable)
     b.setAutoRaise(True)
-    b.setMinimumWidth(62)
+    b.setMinimumWidth(48)
     b.clicked.connect(slot)
     return b
 
@@ -129,9 +129,9 @@ class DataPage(JobPage):
         top = field_card(tr('Struktura disku'))
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        self.summary = label(tr('Disk je zatím prázdný.'), "Muted")
+        self.summary = label(tr('Disk je zatím prázdný.'), "Muted", wrap=True)
         bar.addWidget(self.summary, 1)
-        bar.addWidget(btn(tr('Odebrat vybrané'), "trash", None, self.remove_selected))
+        bar.addWidget(btn(tr('Odebrat'), "trash", None, self.remove_selected))
         bar.addWidget(btn(tr('Vyčistit'), "x", None, self.clear))
         top.lay.addLayout(bar)
         self.tree = DiscTree()
@@ -139,7 +139,7 @@ class DataPage(JobPage):
         self.tree.setHeaderLabels([tr('Název'), tr('Velikost'), tr('Typ')])
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setMinimumHeight(190)
+        self.tree.setMinimumHeight(150)
         hd = self.tree.header()
         hd.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hd.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -150,7 +150,7 @@ class DataPage(JobPage):
         bottom = field_card(tr('Správce souborů'))
         bottom.lay.setSpacing(6)
         tb = QHBoxLayout()
-        tb.setSpacing(2)
+        tb.setSpacing(0)
         self.b_back = _tool(tr('Zpět'), self.go_back)
         self.b_fwd = _tool(tr('Vpřed'), self.go_forward)
         self.b_up = _tool(tr('Nahoru'), self.go_up)
@@ -166,12 +166,18 @@ class DataPage(JobPage):
         for b in (self.v_det, self.v_cmp, self.v_ico):
             tb.addWidget(b)
         tb.addWidget(self._vsep())
-        tb.addWidget(_tool("＋\n" + tr('Nová složka'), self.new_folder))
+        self.b_new = _tool("＋\n" + tr('Nová složka'), self.new_folder)
+        tb.addWidget(self.b_new)
         self.b_hidden = _tool("◌\n" + tr('Skryté'), self.toggle_hidden, True)
         tb.addWidget(self.b_hidden)
         tb.addStretch()
         self.b_add = btn(tr('Přidat na disk'), "plus", "Primary", self.add_selected)
         tb.addWidget(self.b_add)
+        self._tbtn = [self.b_back, self.b_fwd, self.b_up, self.v_det, self.v_cmp, self.v_ico, self.b_new, self.b_hidden]
+        for b in self._tbtn:
+            b.setProperty("full", b.text())
+        self._add_text = tr('Přidat na disk')
+        self._compact_on = False
         bottom.lay.addLayout(tb)
 
         crumb_row = QHBoxLayout()
@@ -209,7 +215,7 @@ class DataPage(JobPage):
 
         self.det = QTreeView()
         self.det.setModel(self.model)
-        self.det.setIconSize(QSize(40, 40))
+        self.det.setIconSize(QSize(32, 32))
         self.det.setAlternatingRowColors(True)
         self.det.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.det.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -220,14 +226,14 @@ class DataPage(JobPage):
         self.det.setRootIsDecorated(True)
         self.det.setItemsExpandable(True)
         self.det.setColumnHidden(2, True)
-        self.det.setStyleSheet("QTreeView::item{height:48px;}")
+        self.det.setStyleSheet("QTreeView::item{height:40px;}")
         h = self.det.header()
         h.setStretchLastSection(False)
         h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         h.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.det.setColumnWidth(1, 120)
-        self.det.setColumnWidth(3, 150)
+        self.det.setColumnWidth(1, 110)
+        self.det.setColumnWidth(3, 140)
         self.det.doubleClicked.connect(self._open)
 
         self.lst = QListView()
@@ -241,11 +247,12 @@ class DataPage(JobPage):
         self.lst.doubleClicked.connect(self._open)
 
         self.stack = QStackedWidget()
+        self.stack.setMinimumWidth(240)
         self.stack.addWidget(self.det)
         self.stack.addWidget(self.lst)
         split.addWidget(self.stack)
         split.setStretchFactor(1, 1)
-        split.setMinimumHeight(330)
+        split.setMinimumHeight(380)
         bottom.lay.addWidget(split)
         self.fs_status = label("", "Muted")
         bottom.lay.addWidget(self.fs_status)
@@ -271,10 +278,28 @@ class DataPage(JobPage):
         self.size = 0
         core.drives_changed.connect(self.drive.set_drives)
         self.drive.set_drives(core.drives)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.build_sidebar()
         self.set_view(0)
         self.navigate(HOME)
         self.recalc()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._set_compact(self.width() < 1150)
+
+    def _set_compact(self, on):
+        if on == self._compact_on:
+            return
+        self._compact_on = on
+        for b in self._tbtn:
+            full = b.property("full") or ""
+            b.setText(full.split("\n")[0] if on else full)
+            b.setToolTip(full.split("\n")[-1])
+        self.b_add.setText("" if on else self._add_text)
+        self.b_add.setToolTip(self._add_text)
+        self.det.setColumnHidden(3, on)
+        self.side.setFixedWidth(172 if on else 205)
 
     @staticmethod
     def _vsep():
@@ -306,7 +331,7 @@ class DataPage(JobPage):
     def _device(self, v, name, names, fallback):
         it = QListWidgetItem()
         it.setData(Qt.ItemDataRole.UserRole, v.rootPath())
-        it.setSizeHint(QSize(180, 52))
+        it.setSizeHint(QSize(170, 46))
         self.side.addItem(it)
         w = QWidget()
         row = QHBoxLayout(w)
@@ -349,7 +374,7 @@ class DataPage(JobPage):
             p = os.path.join(HOME, sub) if sub else HOME
             if os.path.isdir(p):
                 self._place(name, p, names, fb)
-        fixed, removable = [], []
+        fixed, removable, seen = [], [], set()
         for v in QStorageInfo.mountedVolumes():
             rp = v.rootPath()
             fs = bytes(v.fileSystemType()).decode(errors="ignore")
@@ -357,6 +382,10 @@ class DataPage(JobPage):
                 continue
             if rp.startswith(("/boot", "/sys", "/proc", "/snap", "/var/lib")):
                 continue
+            dev = bytes(v.device()).decode(errors="ignore")
+            if dev in seen:
+                continue
+            seen.add(dev)
             nm = v.displayName() or v.name() or rp
             if nm == "/":
                 nm = tr('Kořen systému')

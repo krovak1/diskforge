@@ -46,3 +46,27 @@ QSpinBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
 
 
 _theme.stylesheet = _stylesheet_with_arrows
+
+
+# ---- responzivní chování všech stránek -------------------------------------------------
+from PyQt6.QtCore import Qt as _Qt  # noqa: E402
+from PyQt6.QtWidgets import QWidget as _QWidget  # noqa: E402
+from . import common as _common  # noqa: E402
+
+_page_init = _common.Page.__init__
+
+
+def _responsive_init(self, *a, **k):
+    _page_init(self, *a, **k)
+    self.scroll.setHorizontalScrollBarPolicy(_Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+
+def _responsive_resize(self, e):
+    _QWidget.resizeEvent(self, e)
+    panel = getattr(self, "panel", None)
+    if panel is not None:
+        panel.setFixedWidth(280 if self.width() < 1000 else _common.SIDE_WIDTH)
+
+
+_common.Page.__init__ = _responsive_init
+_common.Page.resizeEvent = _responsive_resize
