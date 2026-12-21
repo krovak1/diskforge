@@ -241,7 +241,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self, event=None):
         if self.core.busy():
-            if not confirm(self, tr('Ukončit aplikaci?'), tr('Právě probíhá úkol. Ukončení ji přeruší.'), tr('Ukončit'), danger=True):
+            if not confirm(self, tr('Ukončit aplikaci?'), tr('Právě probíhá úloha. Ukončení ji přeruší.'), tr('Ukončit'), danger=True):
                 if event is not None:
                     event.ignore()
                 return
