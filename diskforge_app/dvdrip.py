@@ -70,12 +70,12 @@ def describe(t):
 
 
 def looks_encrypted(files, max_sectors=512):
-    """Rozpozná zašifrované (CSS) VOB podle příznaku scrambling v PES hlavičkách. Ochranu program neobchází."""
+    """Rozpozná zašifrované (CSS) VOB podle příznaku scrambling v PES hlavičkách nebo chyb čtení. Ochranu program neobchází."""
     try:
         with open(files[0], "rb") as f:
             data = f.read(max_sectors * 2048)
     except OSError:
-        return False
+        return True                    # chyba čtení (typicky chráněný disk bez autorizace mechaniky)
     for off in range(0, len(data) - 2048 + 1, 2048):
         sec = data[off:off + 2048]
         for sid in (b"\x00\x00\x01\xe0", b"\x00\x00\x01\xbd"):
@@ -85,6 +85,29 @@ def looks_encrypted(files, max_sectors=512):
     return False
 
 
+def decodes_cleanly(files, duration=0.0, seconds=20):
+    """Zkusí dekódovat krátký úsek videa. Zašifrovaná nebo poškozená data vyvolají řadu chyb dekodéru."""
+    if not which("ffmpeg"):
+        return True
+    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    if duration > 180:
+        cmd += ["-ss", "60"]
+    cmd += ["-i", files[0], "-map", "0:v:0", "-t", str(seconds), "-f", "null", "-"]
+    rc, out = run(cmd, timeout=90)
+    if rc == 124:                       # časový limit = nevíme, nebráníme převodu
+        return True
+    lines = [ln for ln in out.splitlines() if ln.strip()]
+    return rc == 0 and len(lines) < 25      # poškozená/zašifrovaná data dávají stovky chyb
+
+
+def _label_device(source):
+    """Cesta /run/media/uživatel/NÁZEV, která už není připojená → zařízení podle popisku disku."""
+    if not source.startswith(("/run/media/", "/media/")):
+        return ""
+    p = "/dev/disk/by-label/" + os.path.basename(source.rstrip("/"))
+    return os.path.realpath(p) if os.path.exists(p) else ""
+
+
 @contextlib.contextmanager
 def opened(source):
     """Zpřístupní zdroj (složka, ISO nebo mechanika) a vrátí cestu k VIDEO_TS; připojení po použití zruší."""
@@ -92,22 +115,24 @@ def opened(source):
     cleanup = None
     root = source
     try:
+        dev = ""
         if os.path.isdir(source):
             root = source
         elif plat.IS_WIN and re.fullmatch(r"[A-Za-z]:\\?", source.strip()):
             root = source.strip()[:2] + "\\"            # mechanika s DVD má písmeno jednotky – žádné připojování
-        elif source.startswith("/dev/"):
-            root = drives.mountpoint(source)
+        elif source.startswith("/dev/") or _label_device(source):
+            dev = source if source.startswith("/dev/") else _label_device(source)
+            root = drives.mountpoint(dev)
             if not root:
-                root = mount.parse_mount_output(mount._udisks("mount", "-b", source)) or drives.mountpoint(source)
-                cleanup = lambda: drives.unmount(source)  # noqa: E731
+                root = mount.parse_mount_output(mount._udisks("mount", "-b", dev)) or drives.mountpoint(dev)
+                cleanup = lambda: drives.unmount(dev)  # noqa: E731
         elif os.path.isfile(source):
             root = mount.attach(source)
             info = next((m for m in mount.mounted() if m["mount"] == root), None)
             if info:
                 cleanup = lambda: mount.detach(info)  # noqa: E731
         else:
-            raise DvdError(tr('Zdroj neexistuje.'))
+            raise DvdError(tr('Zdroj neexistuje nebo byl odpojen: {p}. Vložte disk znovu a klikněte na Mechanika.').format(p=source))
         vts = find_video_ts(root) if root else None
         if not vts:
             raise DvdError(tr('Na disku nebyla nalezena složka VIDEO_TS – není to DVD-Video.'))
@@ -128,6 +153,6 @@ def scan(source):
             raise DvdError(tr('Na disku nejsou žádné tituly k převodu.'))
         for t in ts:
             t["duration"] = probe_duration(t["files"])
-            t["encrypted"] = looks_encrypted(t["files"])
+            t["encrypted"] = looks_encrypted(t["files"]) or not decodes_cleanly(t["files"], t["duration"])
         ts.sort(key=lambda t: -t["duration"])
         return ts
