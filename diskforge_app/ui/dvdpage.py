@@ -1,21 +1,69 @@
-"""DVD → MP4 s výběrem skutečné optické mechaniky."""
+"""DVD → MP4: spolehlivé nalezení vloženého DVD (mechanika i automaticky připojený disk)."""
+import os
+
+from PyQt6.QtCore import QStorageInfo
 from PyQt6.QtWidgets import QInputDialog
 
+from .. import drives as drv
 from ..i18n import tr
+from .core import run_async
 from .pages_new import DvdRipPage as _DvdRipPage
+
+
+def _has_video_ts(path):
+    try:
+        return any(os.path.isdir(os.path.join(path, n)) and n.upper() == "VIDEO_TS" for n in os.listdir(path))
+    except OSError:
+        return False
+
+
+def find_dvd_sources():
+    """[(popisek, zdroj)] – připojené disky s VIDEO_TS a mechaniky s vloženým médiem."""
+    found, seen = [], set()
+    for v in QStorageInfo.mountedVolumes():
+        rp = v.rootPath()
+        if v.isValid() and v.isReady() and rp not in seen and _has_video_ts(rp):
+            seen.add(rp)
+            found.append((f"{v.displayName() or v.name() or rp}  ({rp})", rp))
+    try:
+        ds = drv.list_drives()
+    except Exception:  # noqa: BLE001
+        ds = []
+    for d in ds:
+        if not d.get("has_media"):
+            continue
+        mp = d.get("mount") or ""
+        if mp and mp in seen:
+            continue
+        src = mp if mp and _has_video_ts(mp) else d["dev"]
+        if src in seen:
+            continue
+        seen.add(src)
+        found.append((f"{d.get('name') or d['dev']} ({d['dev']}) – {d.get('text', '')}", src))
+    return found, ds
 
 
 class DvdRipPage(_DvdRipPage):
     def pick_drive(self):
-        ds = list(self.core.drives or [])
-        if not ds:
-            self.toast(tr('Nebyla nalezena žádná optická mechanika.'), 'warn')
+        self.toast(tr('Hledám DVD…'), "info")
+        run_async(find_dvd_sources, on_done=self._drive_found,
+                  on_error=lambda m: self.toast(tr('Mechaniku se nepodařilo načíst: {m}').format(m=m), "danger"))
+
+    def _drive_found(self, res):
+        found, ds = res
+        if not found:
+            if ds:
+                self.toast(tr('Mechanika je nalezena, ale není v ní čitelné DVD. Vložte disk a zkuste to znovu.'), "warn")
+            else:
+                self.toast(tr('Nebyla nalezena žádná optická mechanika ani připojené DVD.'), "warn")
             return
-        labels = []
-        for d in ds:
-            media = d.get('text') or tr('bez média')
-            labels.append(f"{d.get('name') or d.get('dev')} ({d.get('dev')}) – {media}")
-        label, ok = QInputDialog.getItem(self, tr('Vybrat mechaniku'), tr('DVD mechanika:'), labels, 0, False)
-        if ok and label:
-            self.source.setText(ds[labels.index(label)]['dev'])
-            self.toast(tr('Mechanika vybrána. Klikněte na Načíst tituly.'), 'info')
+        if len(found) == 1:
+            choice = found[0][1]
+        else:
+            labels = [x[0] for x in found]
+            lab, ok = QInputDialog.getItem(self, tr('Vybrat DVD'), tr('Zdroj:'), labels, 0, False)
+            if not ok:
+                return
+            choice = found[labels.index(lab)][1]
+        self.source.setText(choice)
+        self.scan()
