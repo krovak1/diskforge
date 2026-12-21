@@ -94,8 +94,10 @@ def decodes_cleanly(files, duration=0.0, seconds=20):
         cmd += ["-ss", "60"]
     cmd += ["-i", files[0], "-map", "0:v:0", "-t", str(seconds), "-f", "null", "-"]
     rc, out = run(cmd, timeout=90)
+    if rc == 124:                       # časový limit = nevíme, nebráníme převodu
+        return True
     lines = [ln for ln in out.splitlines() if ln.strip()]
-    return rc == 0 and len(lines) < 5
+    return rc == 0 and len(lines) < 25      # poškozená/zašifrovaná data dávají stovky chyb
 
 
 def _label_device(source):

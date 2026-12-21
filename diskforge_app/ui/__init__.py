@@ -50,23 +50,36 @@ _theme.stylesheet = _stylesheet_with_arrows
 
 # ---- responzivní chování všech stránek -------------------------------------------------
 from PyQt6.QtCore import Qt as _Qt  # noqa: E402
-from PyQt6.QtWidgets import QWidget as _QWidget  # noqa: E402
+from PyQt6.QtWidgets import QComboBox as _QComboBox, QWidget as _QWidget  # noqa: E402
 from . import common as _common  # noqa: E402
 
 _page_init = _common.Page.__init__
+_page_field = _common.Page.field
 
 
 def _responsive_init(self, *a, **k):
     _page_init(self, *a, **k)
     self.scroll.setHorizontalScrollBarPolicy(_Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    if getattr(self, "side_lay", None) is not None:
+        self.side_lay.setContentsMargins(22, 30, 28, 24)       # vpravo mezera od okraje okna
+
+
+def _responsive_field(self, text, widget):
+    """Rozbalovací pole v pravém panelu se musí umět zúžit, jinak panel přeteče přes okraj okna."""
+    boxes = [widget] if isinstance(widget, _QComboBox) else widget.findChildren(_QComboBox)
+    for cb in boxes:
+        cb.setSizeAdjustPolicy(_QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        cb.setMinimumContentsLength(6)
+    return _page_field(self, text, widget)
 
 
 def _responsive_resize(self, e):
     _QWidget.resizeEvent(self, e)
     panel = getattr(self, "panel", None)
     if panel is not None:
-        panel.setFixedWidth(280 if self.width() < 1000 else _common.SIDE_WIDTH)
+        panel.setFixedWidth(290 if self.width() < 1000 else _common.SIDE_WIDTH)
 
 
 _common.Page.__init__ = _responsive_init
+_common.Page.field = _responsive_field
 _common.Page.resizeEvent = _responsive_resize
