@@ -1,8 +1,9 @@
 """DVD → MP4: spolehlivé nalezení vloženého DVD (mechanika i automaticky připojený disk)."""
 import os
+import re
 
 from PyQt6.QtCore import QStorageInfo
-from PyQt6.QtWidgets import QInputDialog
+from PyQt6.QtWidgets import QComboBox, QInputDialog
 
 from .. import drives as drv
 from ..i18n import tr
@@ -43,7 +44,35 @@ def find_dvd_sources():
     return found, ds
 
 
+class BitrateBox(QComboBox):
+    """Rozbalovací menu s předvolbami datového toku; lze zadat i vlastní hodnotu v kb/s."""
+    PRESETS = (500, 800, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000)
+
+    def __init__(self):
+        super().__init__()
+        self.setEditable(True)
+        self.addItem(tr('Podle kvality (CRF)'), 0)
+        for k in self.PRESETS:
+            self.addItem(f"{k} kb/s", k)
+
+    def value(self):
+        m = re.search(r"(\d+)", self.currentText() or "")
+        if self.currentIndex() == 0 and self.currentText() == self.itemText(0):
+            return 0
+        return int(m.group(1)) if m else 0
+
+
 class DvdRipPage(_DvdRipPage):
+    def __init__(self, core, win):
+        super().__init__(core, win)
+        old = self.bitrate
+        box = old.parentWidget()
+        if box is not None and box.layout() is not None:
+            new = BitrateBox()
+            box.layout().replaceWidget(old, new)
+            old.deleteLater()
+            self.bitrate = new
+
     def pick_drive(self):
         self.toast(tr('Hledám DVD…'), "info")
         run_async(find_dvd_sources, on_done=self._drive_found,
