@@ -1,39 +1,130 @@
-"""Datový disk s file managerem ve stylu Dolphinu."""
+"""Datový disk: nahoře struktura disku (K3b), dole správce souborů ve stylu Dolphinu."""
 import os
-import sys
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFileSystemModel
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLineEdit,
-                             QListWidget, QListWidgetItem, QSplitter, QTreeView, QTreeWidget,
-                             QTreeWidgetItem)
+from PyQt6.QtCore import QDir, QSize, QStorageInfo, Qt, pyqtSignal
+from PyQt6.QtGui import QFileSystemModel, QIcon
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog,
+                             QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QProgressBar,
+                             QPushButton, QSplitter, QStackedWidget, QToolButton, QTreeView, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import burner, images, mkiso, tasks
 from ..i18n import tr
-from .common import DriveCombo, StatusLine, btn, pick_folder
+from .common import DriveCombo, StatusLine, btn
 from .core import run_async
 from .dialogs import confirm
 from .pages import field_card
 from .pages2 import JobPage, speed_combo
+from .theme import icon as app_icon
 from .widgets import SettingRow, Toggle, label
+
+HOME = os.path.expanduser("~")
+SKIP_FS = {"tmpfs", "devtmpfs", "squashfs", "overlay", "proc", "sysfs", "cgroup", "cgroup2", "efivarfs",
+           "securityfs", "pstore", "bpf", "tracefs", "debugfs", "configfs", "fusectl", "mqueue", "hugetlbfs",
+           "autofs", "ramfs", "devpts", "binfmt_misc", "nsfs", "fuse.portal", "fuse.gvfsd-fuse"}
 
 
 def _size_text(n):
     return images.human_size(n)
 
 
+def _sicon(names, fallback):
+    """Ikona z motivu systému (Breeze/Adwaita…), jinak vlastní ikona aplikace."""
+    for n in names:
+        ic = QIcon.fromTheme(n)
+        if not ic.isNull():
+            return ic
+    return app_icon(fallback, None, 22)
+
+
+def _count_word(n):
+    if n == 1:
+        return tr('1 položka')
+    if 2 <= n <= 4:
+        return tr('{n} položky').format(n=n)
+    return tr('{n} položek').format(n=n)
+
+
+class DolphinModel(QFileSystemModel):
+    """Složky ukazují počet položek, datum je ve tvaru 15.12.26 v 9:59."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cnt = {}
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+            return {0: tr('Název'), 1: tr('Velikost'), 2: tr('Typ'), 3: tr('Změněno')}.get(section, "")
+        return super().headerData(section, orientation, role)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.DisplayRole and index.isValid():
+            if index.column() == 1 and self.isDir(index):
+                p = self.filePath(index)
+                if p not in self._cnt:
+                    try:
+                        hidden = bool(self.filter() & QDir.Filter.Hidden)
+                        self._cnt[p] = sum(1 for n in os.listdir(p) if hidden or not n.startswith('.'))
+                    except OSError:
+                        self._cnt[p] = None
+                n = self._cnt[p]
+                return "" if n is None else _count_word(n)
+            if index.column() == 3:
+                d = self.lastModified(index)
+                return d.toString("dd.MM.yy 'v' H:mm") if d.isValid() else ""
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == 1:
+            return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        return super().data(index, role)
+
+    def reset_counts(self):
+        self._cnt.clear()
+
+
+class DiscTree(QTreeWidget):
+    dropped = pyqtSignal(list)
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        if e.mimeData().hasUrls():
+            self.dropped.emit([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+            e.acceptProposedAction()
+
+
+def _tool(text, slot, checkable=False):
+    b = QToolButton()
+    b.setText(text)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+    b.setCheckable(checkable)
+    b.setAutoRaise(True)
+    b.setMinimumWidth(62)
+    b.clicked.connect(slot)
+    return b
+
+
 class DataPage(JobPage):
     title = tr('Datový disk')
-    subtitle = tr('Sestavte obsah disku: nahoře struktura disku, dole plnohodnotný správce souborů.')
+    subtitle = tr('Nahoře vidíte strukturu disku, dole vybíráte soubory jako v Dolphinu. Soubory lze také přetáhnout myší.')
     kinds = ("data",)
 
     def __init__(self, core, win):
         super().__init__(core, win)
         self.roots = []
         self._nodes = 0
-        self._hist = []
-        self._hi = -1
-        self._places = self._place_list()
+        self._hist, self._hi = [], -1
+        self._cur = HOME
 
         top = field_card(tr('Struktura disku'))
         bar = QHBoxLayout()
@@ -43,71 +134,121 @@ class DataPage(JobPage):
         bar.addWidget(btn(tr('Odebrat vybrané'), "trash", None, self.remove_selected))
         bar.addWidget(btn(tr('Vyčistit'), "x", None, self.clear))
         top.lay.addLayout(bar)
-        self.tree = QTreeWidget()
+        self.tree = DiscTree()
+        self.tree.dropped.connect(self.add_paths)
         self.tree.setHeaderLabels([tr('Název'), tr('Velikost'), tr('Typ')])
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setMinimumHeight(205)
-        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.setMinimumHeight(190)
+        hd = self.tree.header()
+        hd.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hd.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hd.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         top.lay.addWidget(self.tree)
         self.lay.addWidget(top)
 
-        bottom = field_card(tr('Soubory v počítači'))
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(5)
-        self.b_back = btn("←", None, None, self.go_back)
-        self.b_fwd = btn("→", None, None, self.go_forward)
-        self.b_up = btn("↑", None, None, self.go_up)
-        self.b_home = btn("⌂", None, None, lambda: self.navigate(os.path.expanduser("~")))
-        for b in (self.b_back, self.b_fwd, self.b_up, self.b_home):
-            b.setFixedWidth(34)
-            toolbar.addWidget(b)
-        self.path = QLineEdit(os.path.expanduser("~"))
-        self.path.returnPressed.connect(lambda: self.navigate(self.path.text().strip()))
-        toolbar.addWidget(self.path, 1)
+        bottom = field_card(tr('Správce souborů'))
+        bottom.lay.setSpacing(6)
+        tb = QHBoxLayout()
+        tb.setSpacing(2)
+        self.b_back = _tool(tr('Zpět'), self.go_back)
+        self.b_fwd = _tool(tr('Vpřed'), self.go_forward)
+        self.b_up = _tool(tr('Nahoru'), self.go_up)
+        self.b_back.setText("‹\n" + tr('Zpět'))
+        self.b_fwd.setText("›\n" + tr('Vpřed'))
+        self.b_up.setText("︿\n" + tr('Nahoru'))
+        for b in (self.b_back, self.b_fwd, self.b_up):
+            tb.addWidget(b)
+        tb.addWidget(self._vsep())
+        self.v_det = _tool("☰\n" + tr('Podrobnosti'), lambda: self.set_view(0), True)
+        self.v_cmp = _tool("▤\n" + tr('Kompaktní'), lambda: self.set_view(1), True)
+        self.v_ico = _tool("▦\n" + tr('Ikony'), lambda: self.set_view(2), True)
+        for b in (self.v_det, self.v_cmp, self.v_ico):
+            tb.addWidget(b)
+        tb.addWidget(self._vsep())
+        tb.addWidget(_tool("＋\n" + tr('Nová složka'), self.new_folder))
+        self.b_hidden = _tool("◌\n" + tr('Skryté'), self.toggle_hidden, True)
+        tb.addWidget(self.b_hidden)
+        tb.addStretch()
         self.b_add = btn(tr('Přidat na disk'), "plus", "Primary", self.add_selected)
-        toolbar.addWidget(self.b_add)
-        bottom.lay.addLayout(toolbar)
+        tb.addWidget(self.b_add)
+        bottom.lay.addLayout(tb)
+
+        crumb_row = QHBoxLayout()
+        crumb_row.setSpacing(4)
+        self.crumbs = QWidget()
+        self.crumb_lay = QHBoxLayout(self.crumbs)
+        self.crumb_lay.setContentsMargins(4, 0, 4, 0)
+        self.crumb_lay.setSpacing(0)
+        crumb_row.addWidget(self.crumbs, 1)
+        self.path = QLineEdit()
+        self.path.setVisible(False)
+        self.path.returnPressed.connect(lambda: (self.navigate(self.path.text()), self._edit_path(False)))
+        crumb_row.addWidget(self.path, 1)
+        self.b_edit = _tool("✎", lambda: self._edit_path(not self.path.isVisible()))
+        self.b_edit.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.b_edit.setMinimumWidth(30)
+        crumb_row.addWidget(self.b_edit)
+        bottom.lay.addLayout(crumb_row)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        self.places = QListWidget()
-        self.places.setFixedWidth(165)
-        self.places.setAlternatingRowColors(True)
-        for name, p in self._places:
-            it = QListWidgetItem(name)
-            it.setData(Qt.ItemDataRole.UserRole, p)
-            self.places.addItem(it)
-        self.places.currentItemChanged.connect(self._place_clicked)
-        split.addWidget(self.places)
+        split.setChildrenCollapsible(False)
+        self.side = QListWidget()
+        self.side.setFixedWidth(205)
+        self.side.setFrameShape(QFrame.Shape.NoFrame)
+        self.side.setIconSize(QSize(24, 24))
+        self.side.setUniformItemSizes(False)
+        self.side.setStyleSheet("QListWidget::item{padding:6px 6px;}")
+        self.side.itemClicked.connect(self._side_clicked)
+        split.addWidget(self.side)
 
-        self.model = QFileSystemModel(self)
-        self.model.setRootPath(os.path.expanduser("~"))
-        self.fs = QTreeView()
-        self.fs.setModel(self.model)
-        self.fs.setAlternatingRowColors(True)
-        self.fs.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.fs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.fs.setUniformRowHeights(True)
-        self.fs.setSortingEnabled(True)
-        self.fs.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-        self.fs.setMinimumHeight(255)
-        self.fs.setColumnWidth(0, 290)
-        self.fs.setColumnWidth(1, 95)
-        self.fs.setColumnWidth(2, 150)
-        self.fs.doubleClicked.connect(self._double_click)
-        split.addWidget(self.fs)
-        split.setStretchFactor(0, 0)
+        self.model = DolphinModel(self)
+        self.model.setFilter(QDir.Filter.AllEntries | QDir.Filter.NoDotAndDotDot | QDir.Filter.AllDirs)
+        self.model.setRootPath("/")
+        self.model.setIconProvider(self.model.iconProvider())
+
+        self.det = QTreeView()
+        self.det.setModel(self.model)
+        self.det.setIconSize(QSize(40, 40))
+        self.det.setAlternatingRowColors(True)
+        self.det.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.det.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.det.setSortingEnabled(True)
+        self.det.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.det.setUniformRowHeights(True)
+        self.det.setDragEnabled(True)
+        self.det.setRootIsDecorated(True)
+        self.det.setItemsExpandable(True)
+        self.det.setColumnHidden(2, True)
+        self.det.setStyleSheet("QTreeView::item{height:48px;}")
+        h = self.det.header()
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        self.det.setColumnWidth(1, 120)
+        self.det.setColumnWidth(3, 150)
+        self.det.doubleClicked.connect(self._open)
+
+        self.lst = QListView()
+        self.lst.setModel(self.model)
+        self.lst.setSelectionModel(self.det.selectionModel())
+        self.lst.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.lst.setDragEnabled(True)
+        self.lst.setUniformItemSizes(True)
+        self.lst.setResizeMode(QListView.ResizeMode.Adjust)
+        self.lst.setWrapping(True)
+        self.lst.doubleClicked.connect(self._open)
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.det)
+        self.stack.addWidget(self.lst)
+        split.addWidget(self.stack)
         split.setStretchFactor(1, 1)
+        split.setMinimumHeight(330)
         bottom.lay.addWidget(split)
-
-        info = QHBoxLayout()
         self.fs_status = label("", "Muted")
-        info.addWidget(self.fs_status, 1)
-        info.addWidget(btn(tr('Přidat složku…'), "folder", None, self.add_folder))
-        info.addWidget(btn(tr('Obnovit'), "refresh", None, lambda: self.navigate(self.current_path(), False)))
-        bottom.lay.addLayout(info)
+        bottom.lay.addWidget(self.fs_status)
         self.lay.addWidget(bottom)
 
         self.status = StatusLine()
@@ -130,41 +271,184 @@ class DataPage(JobPage):
         self.size = 0
         core.drives_changed.connect(self.drive.set_drives)
         self.drive.set_drives(core.drives)
-        self.navigate(os.path.expanduser("~"))
+        self.build_sidebar()
+        self.set_view(0)
+        self.navigate(HOME)
         self.recalc()
 
     @staticmethod
-    def _place_list():
-        home = os.path.expanduser("~")
-        out = [(tr('Domů'), home)]
-        for name, sub in ((tr('Plocha'), "Desktop"), (tr('Dokumenty'), "Documents"), (tr('Stažené'), "Downloads"),
-                          (tr('Obrázky'), "Pictures"), (tr('Hudba'), "Music"), (tr('Videa'), "Videos")):
-            p = os.path.join(home, sub)
+    def _vsep():
+        f = QFrame()
+        f.setFrameShape(QFrame.Shape.VLine)
+        f.setFrameShadow(QFrame.Shadow.Sunken)
+        return f
+
+    def on_show(self):
+        self.build_sidebar()
+
+    # ------------------------------------------------------------- postranní panel
+    def _header_item(self, text):
+        it = QListWidgetItem(text)
+        it.setFlags(Qt.ItemFlag.NoItemFlags)
+        f = it.font()
+        f.setPointSizeF(max(8.0, f.pointSizeF() - 1))
+        it.setFont(f)
+        it.setSizeHint(QSize(180, 30))
+        return it
+
+    def _place(self, name, path, names, fallback):
+        it = QListWidgetItem(name)
+        it.setData(Qt.ItemDataRole.UserRole, path)
+        it.setIcon(_sicon(names, fallback))
+        it.setSizeHint(QSize(180, 38))
+        self.side.addItem(it)
+
+    def _device(self, v, name, names, fallback):
+        it = QListWidgetItem()
+        it.setData(Qt.ItemDataRole.UserRole, v.rootPath())
+        it.setSizeHint(QSize(180, 52))
+        self.side.addItem(it)
+        w = QWidget()
+        row = QHBoxLayout(w)
+        row.setContentsMargins(8, 4, 8, 4)
+        row.setSpacing(10)
+        ic = QLabel()
+        ic.setPixmap(_sicon(names, fallback).pixmap(26, 26))
+        ic.setFixedWidth(28)
+        row.addWidget(ic)
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        lab = QLabel(name)
+        lab.setToolTip(v.rootPath())
+        pb = QProgressBar()
+        pb.setTextVisible(False)
+        pb.setFixedHeight(5)
+        tot = max(1, v.bytesTotal())
+        pb.setRange(0, 1000)
+        pb.setValue(int(1000 * (tot - v.bytesAvailable()) / tot))
+        col.addWidget(lab)
+        col.addWidget(pb)
+        row.addLayout(col, 1)
+        w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.side.setItemWidget(it, w)
+
+    def build_sidebar(self):
+        self.side.clear()
+        self.side.addItem(self._header_item(tr('Místa')))
+        places = (
+            (tr('Domovská složka'), "", ["user-home", "folder-home"], "home"),
+            (tr('Pracovní plocha'), "Desktop", ["user-desktop", "folder-desktop"], "monitor"),
+            (tr('Dokumenty'), "Documents", ["folder-documents"], "file"),
+            (tr('Stažené soubory'), "Downloads", ["folder-download", "folder-downloads"], "download"),
+            (tr('Hudba'), "Music", ["folder-music", "folder-sound"], "audio"),
+            (tr('Obrázky'), "Pictures", ["folder-pictures", "folder-image"], "camera"),
+            (tr('Videa'), "Videos", ["folder-videos", "folder-video"], "video"),
+            (tr('Filmy'), "Filmy", ["folder-videos", "folder-video"], "video"),
+        )
+        for name, sub, names, fb in places:
+            p = os.path.join(HOME, sub) if sub else HOME
             if os.path.isdir(p):
-                out.append((name, p))
-        if sys.platform == "win32":
-            for letter in "CDEFGH":
-                p = f"{letter}:\\"
-                if os.path.isdir(p):
-                    out.append((p, p))
-        else:
-            out.append((tr('Kořen systému'), "/"))
-        return out
+                self._place(name, p, names, fb)
+        fixed, removable = [], []
+        for v in QStorageInfo.mountedVolumes():
+            rp = v.rootPath()
+            fs = bytes(v.fileSystemType()).decode(errors="ignore")
+            if not v.isValid() or not v.isReady() or fs in SKIP_FS or v.bytesTotal() <= 0:
+                continue
+            if rp.startswith(("/boot", "/sys", "/proc", "/snap", "/var/lib")):
+                continue
+            nm = v.displayName() or v.name() or rp
+            if nm == "/":
+                nm = tr('Kořen systému')
+            (removable if rp.startswith(("/run/media", "/media")) else fixed).append((v, nm, fs))
+        if fixed:
+            self.side.addItem(self._header_item(tr('Zařízení')))
+            for v, nm, fs in fixed:
+                self._device(v, nm, ["drive-harddisk", "drive-harddisk-solidstate"], "database")
+        if removable:
+            self.side.addItem(self._header_item(tr('Odpojitelná zařízení')))
+            for v, nm, fs in removable:
+                if fs in ("udf", "iso9660"):
+                    self._device(v, nm, ["media-optical-dvd", "media-optical", "drive-optical"], "disc")
+                else:
+                    self._device(v, nm, ["drive-removable-media", "drive-removable-media-usb"], "usb")
 
-    def _place_clicked(self, cur, _prev):
-        if cur:
-            self.navigate(cur.data(Qt.ItemDataRole.UserRole))
+    def _side_clicked(self, it):
+        p = it.data(Qt.ItemDataRole.UserRole)
+        if p:
+            self.navigate(p)
 
-    def current_path(self):
-        return self.model.filePath(self.fs.rootIndex())
+    # ------------------------------------------------------------- navigace
+    def set_view(self, i):
+        self.stack.setCurrentIndex(0 if i == 0 else 1)
+        for k, b in enumerate((self.v_det, self.v_cmp, self.v_ico)):
+            b.setChecked(k == i)
+        if i == 1:
+            self.lst.setViewMode(QListView.ViewMode.ListMode)
+            self.lst.setIconSize(QSize(28, 28))
+            self.lst.setGridSize(QSize(260, 36))
+            self.lst.setFlow(QListView.Flow.TopToBottom)
+        elif i == 2:
+            self.lst.setViewMode(QListView.ViewMode.IconMode)
+            self.lst.setIconSize(QSize(72, 72))
+            self.lst.setGridSize(QSize(120, 110))
+            self.lst.setFlow(QListView.Flow.LeftToRight)
+            self.lst.setMovement(QListView.Movement.Static)
+        self.lst.setRootIndex(self.model.index(self._cur))
+
+    def toggle_hidden(self):
+        f = QDir.Filter.AllEntries | QDir.Filter.NoDotAndDotDot | QDir.Filter.AllDirs
+        if self.b_hidden.isChecked():
+            f |= QDir.Filter.Hidden
+        self.model.setFilter(f)
+        self.model.reset_counts()
+        self.navigate(self._cur, False)
+
+    def _edit_path(self, on):
+        self.path.setVisible(on)
+        self.crumbs.setVisible(not on)
+        if on:
+            self.path.setText(self._cur)
+            self.path.setFocus()
+            self.path.selectAll()
+
+    def _rebuild_crumbs(self):
+        while self.crumb_lay.count():
+            w = self.crumb_lay.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        parts, p = [], self._cur
+        while True:
+            parts.append(p)
+            par = os.path.dirname(p.rstrip(os.sep)) or os.sep
+            if par == p:
+                break
+            p = par
+        parts.reverse()
+        for i, pp in enumerate(parts):
+            name = (os.path.basename(pp.rstrip(os.sep)) or os.sep)
+            b = QPushButton(name)
+            b.setFlat(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            if i == len(parts) - 1:
+                f = b.font()
+                f.setBold(True)
+                b.setFont(f)
+            b.clicked.connect(lambda _=False, x=pp: self.navigate(x))
+            self.crumb_lay.addWidget(b)
+            if i < len(parts) - 1:
+                self.crumb_lay.addWidget(QLabel("›"))
+        self.crumb_lay.addStretch()
 
     def navigate(self, path, add_history=True):
-        path = os.path.abspath(os.path.expanduser(path.strip().strip('"').strip("'")))
+        path = os.path.abspath(os.path.expanduser((path or "").strip().strip('"').strip("'")))
         if not os.path.isdir(path):
             self.toast(tr('Složka neexistuje: {p}').format(p=path), "warn")
             return
-        self.fs.setRootIndex(self.model.index(path))
-        self.path.setText(path)
+        self._cur = path
+        idx = self.model.index(path)
+        self.det.setRootIndex(idx)
+        self.lst.setRootIndex(idx)
         if add_history:
             self._hist = self._hist[:self._hi + 1]
             if not self._hist or self._hist[-1] != path:
@@ -173,30 +457,39 @@ class DataPage(JobPage):
         self.b_back.setEnabled(self._hi > 0)
         self.b_fwd.setEnabled(self._hi < len(self._hist) - 1)
         self.b_up.setEnabled(os.path.dirname(path) != path)
-        n = self.model.rowCount(self.fs.rootIndex())
-        self.fs_status.setText(tr('{n} položek').format(n=n))
+        self._rebuild_crumbs()
+        self._edit_path(False)
+        try:
+            n = len([x for x in os.listdir(path) if self.b_hidden.isChecked() or not x.startswith('.')])
+            self.fs_status.setText(_count_word(n))
+        except OSError:
+            self.fs_status.setText("")
 
     def go_back(self):
         if self._hi > 0:
             self._hi -= 1
             self.navigate(self._hist[self._hi], False)
-            self.b_back.setEnabled(self._hi > 0)
-            self.b_fwd.setEnabled(True)
 
     def go_forward(self):
         if self._hi < len(self._hist) - 1:
             self._hi += 1
             self.navigate(self._hist[self._hi], False)
-            self.b_back.setEnabled(True)
-            self.b_fwd.setEnabled(self._hi < len(self._hist) - 1)
 
     def go_up(self):
-        p = self.current_path()
-        parent = os.path.dirname(p.rstrip(os.sep))
-        if parent and parent != p:
-            self.navigate(parent)
+        par = os.path.dirname(self._cur.rstrip(os.sep)) or os.sep
+        if par != self._cur:
+            self.navigate(par)
 
-    def _double_click(self, idx):
+    def new_folder(self):
+        name, ok = QInputDialog.getText(self, tr('Nová složka'), tr('Název složky:'))
+        if ok and name.strip():
+            try:
+                os.makedirs(os.path.join(self._cur, name.strip()), exist_ok=False)
+                self.model.reset_counts()
+            except OSError as e:
+                self.toast(str(e), "danger")
+
+    def _open(self, idx):
         p = self.model.filePath(idx)
         if os.path.isdir(p):
             self.navigate(p)
@@ -204,17 +497,17 @@ class DataPage(JobPage):
             self.add_paths([p])
 
     def _selected_fs(self):
-        sm = self.fs.selectionModel()
+        sm = self.det.selectionModel()
         return [self.model.filePath(i) for i in sm.selectedRows(0)] if sm else []
 
     def add_selected(self):
-        self.add_paths(self._selected_fs())
+        sel = self._selected_fs()
+        if not sel:
+            self.toast(tr('Nejprve vyberte soubory nebo složky.'), "info")
+            return
+        self.add_paths(sel)
 
-    def add_folder(self):
-        p = pick_folder(self, self.current_path())
-        if p:
-            self.add_paths([p])
-
+    # ------------------------------------------------------------- struktura disku
     def add_paths(self, paths):
         have = set(self.roots)
         for p in paths:
@@ -226,11 +519,8 @@ class DataPage(JobPage):
         self.recalc()
 
     def remove_selected(self):
-        gone = set()
-        for it in self.tree.selectedItems():
-            p = it.data(0, Qt.ItemDataRole.UserRole)
-            if p in self.roots:
-                gone.add(p)
+        gone = {it.data(0, Qt.ItemDataRole.UserRole) for it in self.tree.selectedItems()
+                if it.data(0, Qt.ItemDataRole.UserRole) in self.roots}
         if gone:
             self.roots = [p for p in self.roots if p not in gone]
             self.refresh_tree()
@@ -244,19 +534,22 @@ class DataPage(JobPage):
     def refresh_tree(self):
         self.tree.clear()
         self._nodes = 0
+        ip = self.model.iconProvider()
         for p in self.roots:
-            it = QTreeWidgetItem([os.path.basename(p.rstrip(os.sep)) or p, "", tr('Složka') if os.path.isdir(p) else tr('Soubor')])
+            isd = os.path.isdir(p)
+            it = QTreeWidgetItem([os.path.basename(p.rstrip(os.sep)) or p, "", tr('Složka') if isd else tr('Soubor')])
             it.setData(0, Qt.ItemDataRole.UserRole, p)
             it.setToolTip(0, p)
+            it.setIcon(0, ip.icon(ip.IconType.Folder if isd else ip.IconType.File))
             self.tree.addTopLevelItem(it)
-            if os.path.isdir(p):
+            if isd:
                 self._fill(it, p, 0)
             else:
                 try:
                     it.setText(1, _size_text(os.path.getsize(p)))
                 except OSError:
                     pass
-        self.tree.expandToDepth(1)
+        self.tree.expandToDepth(0)
 
     def _fill(self, parent, path, depth):
         if depth > 6 or self._nodes > 900:
@@ -265,14 +558,17 @@ class DataPage(JobPage):
             entries = sorted(os.scandir(path), key=lambda e: (not e.is_dir(), e.name.lower()))
         except OSError:
             return
+        ip = self.model.iconProvider()
         for e in entries:
             if e.name.startswith('.'):
                 continue
             self._nodes += 1
-            child = QTreeWidgetItem([e.name, "", tr('Složka') if e.is_dir() else tr('Soubor')])
+            isd = e.is_dir()
+            child = QTreeWidgetItem([e.name, "", tr('Složka') if isd else tr('Soubor')])
             child.setToolTip(0, e.path)
+            child.setIcon(0, ip.icon(ip.IconType.Folder if isd else ip.IconType.File))
             parent.addChild(child)
-            if e.is_dir():
+            if isd:
                 self._fill(child, e.path, depth + 1)
             else:
                 try:
@@ -292,7 +588,7 @@ class DataPage(JobPage):
                 return
             self.size = n
             self.summary.setText(tr('Celkem {size} · {n} položek').format(size=_size_text(n), n=len(items)) if items
-                                 else tr('Disk je zatím prázdný. Přidejte soubory ze spodního panelu.'))
+                                 else tr('Disk je zatím prázdný. Přidejte soubory ze správce souborů nebo je sem přetáhněte.'))
             lvl, text = burner.check_media(self.drive.current_drive(), int(n * 1.03) + 1048576) if items else ("info", tr('Přidejte soubory nebo složky.'))
             self.status.set(lvl if lvl != "info" else "info", text)
             self.go.setEnabled(bool(items) and lvl == "ok" and not self.core.busy())
