@@ -1,8 +1,14 @@
 """Převod videa (DVD → H.265/H.264 v MP4/MKV) s podporou GPU: AMD/Intel VAAPI, NVIDIA NVENC, jinak CPU.
-Nastavení a postupy vycházejí z aplikace MediaForge."""
+Nastavení a postupy vycházejí z aplikace MediaForge.
+
+GPU se používá jen tehdy, když projde zkušebním kódováním (a výsledek jde čistě dekódovat); jinak se převádí na procesoru.
+Důvod: HEVC přes VAAPI na některých kartách AMD (starší ffmpeg než 6.1, nevhodné rozměry snímku) vytváří poškozený obraz.
+"""
 import glob
 import os
 import re
+import shutil
+import tempfile
 
 from . import plat
 from .audio import AudioError, ffmpeg_run
@@ -132,7 +138,7 @@ def _video_filters(s, hw_upload):
     return ",".join(vf)
 
 
-def build_command(inputs, dst, s, gpu, title_index=0):
+def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     codec = s.get("codec", "h265")
     enc = encoder_name(codec, gpu)
     src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
@@ -144,7 +150,7 @@ def build_command(inputs, dst, s, gpu, title_index=0):
         cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device()}", "-filter_hw_device", "va"]
     elif gpu == "nvidia":
         cmd += ["-hwaccel", "auto"]
-    cmd += ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi), "-c:v", enc]
+    cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi), "-c:v", enc]
     crf = int(s.get("crf", 24))
     br = int(s.get("bitrate", 0) or 0)
     if vaapi:
@@ -199,20 +205,70 @@ def build_command(inputs, dst, s, gpu, title_index=0):
     return cmd + [dst]
 
 
+def _decodes_clean(path, start=0, seconds=20):
+    """Dekóduje úsek souboru; poškozený proud vyvolá řadu chyb dekodéru. Časový limit = nevíme (bereme jako v pořádku)."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    if start:
+        cmd += ["-ss", str(int(start))]
+    cmd += ["-i", path, "-t", str(seconds), "-f", "null", "-"]
+    rc, out = run(cmd, timeout=120)
+    if rc == 124:
+        return True
+    lines = [ln for ln in out.splitlines() if ln.strip()]
+    return rc == 0 and len(lines) < 3
+
+
+def _output_ok(dst, duration):
+    """Rychlá kontrola výstupu z GPU: začátek a střed souboru se musí dekódovat bez chyb."""
+    if not os.path.exists(dst):
+        return False
+    if not _decodes_clean(dst, 0):
+        return False
+    return duration < 120 or _decodes_clean(dst, duration / 2)
+
+
+def gpu_works(gpu, codec="h265"):
+    """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravů rozměrů jako u DVD) + kontrola dekódování."""
+    if gpu == "cpu":
+        return True
+    cache = _gpu_cache.setdefault("ok", {})
+    key = (gpu, codec)
+    if key in cache:
+        return cache[key]
+    ok = False
+    tmp = tempfile.mkdtemp(prefix="df-gpu-")
+    try:
+        out = os.path.join(tmp, "test.mp4")
+        s = {"codec": codec, "container": "mp4", "crf": 24, "preset": "medium", "deinterlace": "off",
+             "resolution": "original", "audio": "none"}
+        cmd = build_command(["testsrc2=size=720x576:rate=25:duration=2,setsar=64/45"], out, s, gpu, src_args=["-f", "lavfi"])
+        rc, _o = run(cmd[:1] + ["-hide_banner", "-loglevel", "error"] + cmd[1:], timeout=90)
+        ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 1000 and _decodes_clean(out, 0, 5)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    cache[key] = ok
+    return ok
+
+
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
     avail = detect_gpus(probe=plat.IS_WIN)
+    codec = s.get("codec", "h265")
     if gpu == "auto":
-        gpu = "cpu" if not plat.IS_WIN else avail[0]     # na Linuxu dělalo VAAPI porušený obraz → výchozí je CPU
-    elif gpu not in avail:
+        gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec)), "cpu")
+    elif gpu != "cpu" and (gpu not in avail or not gpu_works(gpu, codec)):
+        if on_text:
+            on_text(tr('Kodér {g} neprešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
         gpu = "cpu"
     tried = [gpu] + (["cpu"] if gpu != "cpu" else [])
     last_err = None
     for g in tried:
         cmd = build_command(inputs, dst, s, g)
         if on_text:
-            on_text((tr('Kóduji pomocí {g}') + ": {c}").format(g=gpu_label(g), c=encoder_name(s.get("codec", "h265"), g)))
+            on_text((tr('Kóduji pomocí {g}') + ": {c}").format(g=gpu_label(g), c=encoder_name(codec, g)))
         try:
             ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
+            if g != "cpu" and not _output_ok(dst, duration):
+                raise AudioError(tr('Výstup z GPU je poškozený.'))
             return g
         except Cancelled:
             try:
