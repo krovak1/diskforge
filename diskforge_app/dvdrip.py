@@ -98,6 +98,14 @@ def decodes_cleanly(files, duration=0.0, seconds=20):
     return rc == 0 and len(lines) < 5
 
 
+def _label_device(source):
+    """Cesta /run/media/uživatel/NÁZEV, která už není připojená → zařízení podle popisku disku."""
+    if not source.startswith(("/run/media/", "/media/")):
+        return ""
+    p = "/dev/disk/by-label/" + os.path.basename(source.rstrip("/"))
+    return os.path.realpath(p) if os.path.exists(p) else ""
+
+
 @contextlib.contextmanager
 def opened(source):
     """Zpřístupní zdroj (složka, ISO nebo mechanika) a vrátí cestu k VIDEO_TS; připojení po použití zruší."""
@@ -105,22 +113,24 @@ def opened(source):
     cleanup = None
     root = source
     try:
+        dev = ""
         if os.path.isdir(source):
             root = source
         elif plat.IS_WIN and re.fullmatch(r"[A-Za-z]:\\?", source.strip()):
             root = source.strip()[:2] + "\\"            # mechanika s DVD má písmeno jednotky – žádné připojování
-        elif source.startswith("/dev/"):
-            root = drives.mountpoint(source)
+        elif source.startswith("/dev/") or _label_device(source):
+            dev = source if source.startswith("/dev/") else _label_device(source)
+            root = drives.mountpoint(dev)
             if not root:
-                root = mount.parse_mount_output(mount._udisks("mount", "-b", source)) or drives.mountpoint(source)
-                cleanup = lambda: drives.unmount(source)  # noqa: E731
+                root = mount.parse_mount_output(mount._udisks("mount", "-b", dev)) or drives.mountpoint(dev)
+                cleanup = lambda: drives.unmount(dev)  # noqa: E731
         elif os.path.isfile(source):
             root = mount.attach(source)
             info = next((m for m in mount.mounted() if m["mount"] == root), None)
             if info:
                 cleanup = lambda: mount.detach(info)  # noqa: E731
         else:
-            raise DvdError(tr('Zdroj neexistuje.'))
+            raise DvdError(tr('Zdroj neexistuje nebo byl odpojen: {p}. Vložte disk znovu a klikněte na Mechanika.').format(p=source))
         vts = find_video_ts(root) if root else None
         if not vts:
             raise DvdError(tr('Na disku nebyla nalezena složka VIDEO_TS – není to DVD-Video.'))
