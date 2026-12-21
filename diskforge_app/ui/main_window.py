@@ -12,7 +12,8 @@ from ..i18n import tr
 from .core import Core
 from .dialogs import confirm
 from .pages2 import AudioBurnPage, AudioRipPage, VideoPage
-from .pages_new import DataPage, DvdRipPage
+from .pages_new import DvdRipPage
+from .datapage import DataPage
 from .pages import (BurnPage, CopyPage, LibraryPage, LogPage, MountsPage, OverviewPage, RipPage, SettingsPage,
                     ToolsPage, img_filter)
 from .theme import T, icon, set_theme as apply_theme, stylesheet
