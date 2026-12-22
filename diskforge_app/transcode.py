@@ -136,18 +136,22 @@ def resolution_height(value):
     return int(m.group(1)) if m else 0
 
 
-def _video_filters(s, hw_upload):
+def _video_filters(s, hw_upload, amd_hevc=False):
     vf = []
     if s.get("deinterlace", "auto") != "off":
         vf.append("yadif=mode=0:deint=" + ("interlaced" if s.get("deinterlace", "auto") == "auto" else "all"))
-    vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
+    # Preserve native DVD dimensions and SAR for AMD HEVC, as in MediaForge.
+    if not amd_hevc:
+        vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
     if s.get("crop"):
         vf.append("crop=" + s["crop"])
     h = resolution_height(s.get("resolution", "original"))
     if h:
         vf.append(f"scale=-2:{h}:flags=lanczos")
     if hw_upload:
-        vf += ["scale=trunc(iw/2)*2:trunc(ih/2)*2", "format=nv12", "hwupload"]  # NV12 requires even dimensions
+        if not amd_hevc or s.get("crop") or h:
+            vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+        vf += ["format=nv12", "hwupload"]
     return ",".join(vf)
 
 
@@ -159,13 +163,21 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     if len(inputs) > 1:
         cmd += ["-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err"]
     vaapi = gpu in ("amd", "intel") and not plat.IS_WIN
-    if vaapi:
+    amd_hevc = vaapi and gpu == "amd" and codec == "h265"
+    if amd_hevc:
+        cmd += ["-vaapi_device", s.get("vaapi_dev") or vaapi_device(gpu)]
+    elif vaapi:
         cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device(gpu)}", "-filter_hw_device", "va"]
-    cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi), "-c:v", enc]
+    cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi, amd_hevc), "-c:v", enc]
     crf = int(s.get("crf", 24))
     br = int(s.get("bitrate", 0) or 0)
     if vaapi:
-        cmd += ["-b:v", f"{br}k"] if br else ["-rc_mode", "CQP", "-global_quality", str(crf)]
+        if br:
+            cmd += ["-b:v", f"{br}k"]
+        else:
+            if not amd_hevc:
+                cmd += ["-rc_mode", "CQP"]
+            cmd += ["-global_quality", str(crf)]
     elif gpu == "amd":
         if br:
             cmd += ["-rc", "vbr_peak", "-b:v", f"{br}k", "-maxrate", f"{br}k", "-bufsize", f"{br * 2}k"]
@@ -281,6 +293,7 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
     for g in tried:
         cmd = build_command(inputs, dst, s, g)
         if on_text:
+            on_text("FFmpeg: " + repr(cmd))
             on_text((tr('Kóduji pomocí {g}') + ": {c}").format(g=gpu_label(g), c=encoder_name(codec, g)))
         try:
             ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
