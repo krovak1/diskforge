@@ -93,8 +93,9 @@ def _probe_encoder(gpu, codec="h265"):
 def detect_gpus(probe=True, force=False):
     if force:
         _gpu_cache.clear()
-    if _gpu_cache.get("v") is not None and not force:
-        return list(_gpu_cache["v"])
+    cache_key = ("v", probe)
+    if _gpu_cache.get(cache_key) is not None and not force:
+        return list(_gpu_cache[cache_key])
     found = []
     if which("ffmpeg") and plat.IS_WIN:
         enc = _list_encoders()
@@ -114,7 +115,7 @@ def detect_gpus(probe=True, force=False):
                     for c in ("h264", "h265"))):
                 found.append(vendor)
     found.append("cpu")
-    _gpu_cache["v"] = found
+    _gpu_cache[cache_key] = found
     return list(found)
 
 
@@ -146,7 +147,7 @@ def _video_filters(s, hw_upload):
     if h:
         vf.append(f"scale=-2:{h}:flags=lanczos")
     if hw_upload:
-        vf += ["scale=trunc(iw/16+0.5)*16:trunc(ih/16+0.5)*16", "format=nv12", "hwupload"]    # HW kodéry vyžadují rozměry násobky 16
+        vf += ["scale=trunc(iw/2)*2:trunc(ih/2)*2", "format=nv12", "hwupload"]  # NV12 requires even dimensions
     return ",".join(vf)
 
 
@@ -160,13 +161,11 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     vaapi = gpu in ("amd", "intel") and not plat.IS_WIN
     if vaapi:
         cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device(gpu)}", "-filter_hw_device", "va"]
-    elif gpu == "nvidia":
-        cmd += ["-hwaccel", "auto"]
     cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi), "-c:v", enc]
     crf = int(s.get("crf", 24))
     br = int(s.get("bitrate", 0) or 0)
     if vaapi:
-        cmd += ["-b:v", f"{br}k"] if br else ["-global_quality", str(crf)]
+        cmd += ["-b:v", f"{br}k"] if br else ["-rc_mode", "CQP", "-global_quality", str(crf)]
     elif gpu == "amd":
         if br:
             cmd += ["-rc", "vbr_peak", "-b:v", f"{br}k", "-maxrate", f"{br}k", "-bufsize", f"{br * 2}k"]
@@ -232,7 +231,7 @@ def _decodes_clean(path, start=0, seconds=20):
 
 def _output_ok(dst, duration):
     """Rychlá kontrola výstupu z GPU: začátek a střed souboru se musí dekódovat bez chyb."""
-    if not os.path.exists(dst):
+    if not os.path.isfile(dst) or os.path.getsize(dst) == 0:
         return False
     if not _decodes_clean(dst, 0):
         return False
@@ -271,7 +270,7 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
     codec = s.get("codec", "h265")
     if gpu == "auto":
         gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec, on_text, s)), "cpu")
-    elif gpu != "cpu" and (gpu not in avail or not gpu_works(gpu, codec, on_text, s)):
+    elif gpu != "cpu" and not gpu_works(gpu, codec, on_text, s):
         if on_text:
             on_text(tr('Kodér {g} nepřešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
         gpu = "cpu"
