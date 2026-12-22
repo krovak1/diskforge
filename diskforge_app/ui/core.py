@@ -53,8 +53,11 @@ def run_async(fn, *args, on_done=None, on_error=None, **kwargs):
 
 def notify(title, body, urgency="normal"):
     if shutil.which("notify-send"):
-        subprocess.Popen(["notify-send", "-a", "DiskForge", "-i", "diskforge", "-u", urgency, title, body],
+        try:
+            subprocess.Popen(["notify-send", "-a", "DiskForge", "-i", "diskforge", "-u", urgency, title, body],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
 
 class Core(QObject):
@@ -187,7 +190,7 @@ class Core(QObject):
         for p in bad:
             self.toast.emit(tr('Soubor neexistuje: {p}').format(p=p), "danger")
         for p in [p for p in paths if p not in bad]:
-            if not is_image(p) and not os.path.isfile(p):
+            if not is_image(p) or not os.path.isfile(p):
                 self.toast.emit(tr('Toto není obraz disku: {p}').format(p=os.path.basename(p)), "warn")
                 continue
             name = os.path.basename(p)
