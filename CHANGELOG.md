@@ -1,8 +1,9 @@
 # Changelog
 
-## 2.2.0 – test build
+## 2.3.0
 - GPU: H.264 detection, vendor-aware VAAPI selection, explicit CQP, even frame dimensions and improved probe diagnostics.
-- Hardware validation and full regression testing pending.
+- Preview regression workflow passed; AMD RX 6600 HEVC conversion verified on short DVD titles.
+- Data disc layout and application error handling improved.
 
 ## 2.1.0 – 2026-12-21
 - Data disc: new K3b-style disc structure (medium capacity bar, empty-state drop zone, file-type icons, sizes, context menu / Delete key) and a Dolphin-style file manager (places with icons, breadcrumbs, details / compact / icons views, hidden files, new folder, drag and drop)
