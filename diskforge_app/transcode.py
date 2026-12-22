@@ -216,26 +216,25 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     return cmd + [dst]
 
 
-def _decodes_clean(path, start=0, seconds=20):
+def _decodes_clean(path, start=0, seconds=20, on_text=None):
     """Dekóduje úsek souboru; poškozený proud vyvolá řadu chyb dekodéru. Časový limit = nevíme (bereme jako v pořádku)."""
-    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-hwaccel", "none"]
     if start:
         cmd += ["-ss", str(int(start))]
-    cmd += ["-i", path, "-t", str(seconds), "-f", "null", "-"]
+    cmd += ["-i", path, "-map", "0:v:0", "-an", "-sn", "-t", str(seconds), "-f", "null", "-"]
     rc, out = run(cmd, timeout=120)
-    if rc == 124:
-        return True
-    lines = [ln for ln in out.splitlines() if ln.strip()]
-    return rc == 0 and len(lines) < 3
+    if rc != 0 and on_text:
+        on_text(f"GPU validation decode (exit {rc}): {out}")
+    return rc == 0
 
 
-def _output_ok(dst, duration):
+def _output_ok(dst, duration, on_text=None):
     """Rychlá kontrola výstupu z GPU: začátek a střed souboru se musí dekódovat bez chyb."""
     if not os.path.isfile(dst) or os.path.getsize(dst) == 0:
         return False
-    if not _decodes_clean(dst, 0):
+    if not _decodes_clean(dst, 0, on_text=on_text):
         return False
-    return duration < 120 or _decodes_clean(dst, duration / 2)
+    return duration < 120 or _decodes_clean(dst, duration / 2, on_text=on_text)
 
 
 def gpu_works(gpu, codec="h265", on_text=None, settings=None):
@@ -256,7 +255,10 @@ def gpu_works(gpu, codec="h265", on_text=None, settings=None):
         s.update({k: settings[k] for k in ("vaapi_dev", "bitrate", "crf") if k in settings})
         cmd = build_command(["testsrc2=size=720x576:rate=25:duration=2,setsar=64/45"], out, s, gpu, src_args=["-f", "lavfi"])
         rc, probe_log = run(cmd[:1] + ["-hide_banner", "-loglevel", "error"] + cmd[1:], timeout=90)
-        ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 1000 and _decodes_clean(out, 0, 5)
+        size = os.path.getsize(out) if os.path.isfile(out) else 0
+        if on_text:
+            on_text(f"GPU probe ({encoder_name(codec, gpu)}): exit {rc}, {size} bytes")
+        ok = rc == 0 and size > 0 and _decodes_clean(out, 0, 5, on_text)
         if not ok and on_text:
             on_text(f"GPU probe ({encoder_name(codec, gpu)}, exit {rc}): {probe_log or 'output validation failed'}")
     finally:
@@ -282,7 +284,7 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
             on_text((tr('Kóduji pomocí {g}') + ": {c}").format(g=gpu_label(g), c=encoder_name(codec, g)))
         try:
             ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
-            if g != "cpu" and not _output_ok(dst, duration):
+            if g != "cpu" and not _output_ok(dst, duration, on_text):
                 raise AudioError(tr('Výstup z GPU je poškozený.'))
             return g
         except Cancelled:
