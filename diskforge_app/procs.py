@@ -30,6 +30,8 @@ def run(cmd, timeout=30, env=None, cwd=None):
         return 127, f"{cmd[0]}: command not found"
     except subprocess.TimeoutExpired:
         return 124, "timeout"
+    except OSError as e:
+        return 126, str(e)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -41,9 +43,9 @@ def stream(cmd, on_text, cancel=None, tick=None, cwd=None, env=None):
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                              env=env or ENV, cwd=cwd, stdin=subprocess.DEVNULL, creationflags=plat.NO_WINDOW)
-    except (FileNotFoundError, OSError):
-        on_text(f"{cmd[0]}: command not found")
-        return 127, False
+    except OSError as e:
+        on_text(str(e))
+        return (127 if isinstance(e, FileNotFoundError) else 126), False
     q = queue.Queue()
 
     def reader():                       # čtení v samostatném vlákně: funguje stejně na Linuxu i Windows
@@ -93,6 +95,7 @@ def stream(cmd, on_text, cancel=None, tick=None, cwd=None, env=None):
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
+    p.stdout.close()
     return p.returncode, cancelled
 
 
