@@ -651,6 +651,9 @@ class DataPage(JobPage):
     def new_folder(self):
         name, ok = QInputDialog.getText(self, tr('Nová složka'), tr('Název složky:'))
         if ok and name.strip():
+            if name.strip() in (".", "..") or os.path.basename(name.strip()) != name.strip():
+                self.toast(tr('Název složky:'), "warn")
+                return
             try:
                 os.makedirs(os.path.join(self._cur, name.strip()), exist_ok=False)
                 self.model.reset_counts()
@@ -753,7 +756,7 @@ class DataPage(JobPage):
             self._trunc = True
             return total
         try:
-            entries = sorted(os.scandir(path), key=lambda e: (not e.is_dir(), e.name.lower()))
+            entries = sorted(os.scandir(path), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))
         except OSError:
             return total
         ip = self.model.iconProvider()
@@ -761,7 +764,7 @@ class DataPage(JobPage):
             if e.name.startswith('.'):
                 continue
             self._nodes += 1
-            isd = e.is_dir()
+            isd = e.is_dir(follow_symlinks=False)
             child = QTreeWidgetItem([e.name, "", self._type_text(e.path, isd)])
             child.setToolTip(0, e.path)
             child.setIcon(0, ip.icon(QFileInfo(e.path)))
@@ -812,8 +815,15 @@ class DataPage(JobPage):
             self.status.set(lvl if lvl != "info" else "info", text)
             self.go.setEnabled(bool(items) and lvl == "ok" and not self.core.busy())
             self.save.setEnabled(bool(items) and not self.core.busy())
+        def failed(msg):
+            if gen == self._gen:
+                self.status.set("error", msg)
+                self.go.setEnabled(False)
+                self.save.setEnabled(False)
         if items:
-            run_async(mkiso.items_size, items, on_done=done)
+            self.go.setEnabled(False)
+            self.save.setEnabled(False)
+            run_async(mkiso.items_size, items, on_done=done, on_error=lambda msg: failed(msg))
         else:
             done(0)
 
