@@ -1,0 +1,26 @@
+name: Preview tests
+on:
+  push:
+    branches: [fix/dvd-gpu-vaapi]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg dvdauthor cdparanoia genisoimage cdrdao xorriso python3-pyqt6 python3-pyqt6.qtsvg libegl1 libgl1 python3-pycdlib
+      - run: /usr/bin/python3 -m compileall -q diskforge.py diskforge_app tests
+      - name: Run every test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: .
+        run: |
+          failed=0
+          for t in tests/test_*.py; do
+            echo "::group::$t"
+            /usr/bin/python3 "$t" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"

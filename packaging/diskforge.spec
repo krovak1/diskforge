@@ -1,5 +1,5 @@
 Name:           diskforge
-Version:        2.1.0
+Version:        2.3.0
 Release:        1%{?dist}
 Summary:        DiskForge – virtual drive and disc burning for Linux
 License:        GPL-3.0-or-later

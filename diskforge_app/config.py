@@ -7,7 +7,7 @@ import threading
 
 APP_NAME = "DiskForge"
 APP_ID = "diskforge"
-VERSION = "2.1.0"
+VERSION = "2.3.0"
 GITHUB_REPO = "krovak1/diskforge"
 
 HOME = os.path.expanduser("~")
@@ -139,7 +139,7 @@ class Config:
     def save(self):
         with self._lock:
             try:
-                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
                 tmp = self.path + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(self.data, f, ensure_ascii=False, indent=2)
