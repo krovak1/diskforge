@@ -28,18 +28,25 @@ RESOLUTIONS = {"original": 0, "1080p": 1080, "720p": 720, "576p": 576, "480p": 4
 _gpu_cache = {}
 
 
-def vaapi_device():
-    for i in range(128, 140):
-        d = f"/dev/dri/renderD{i}"
-        if os.path.exists(d):
-            return d
-    return "/dev/dri/renderD128"
+def vaapi_device(vendor=None):
+    devices = sorted(glob.glob("/dev/dri/renderD*"))
+    if vendor in ("amd", "intel"):
+        wanted = {"amd": "0x1002", "intel": "0x8086"}[vendor]
+        for dev in devices:
+            try:
+                with open("/sys/class/drm/" + os.path.basename(dev) + "/device/vendor") as f:
+                    if f.read().strip() == wanted:
+                        return dev
+            except OSError:
+                continue
+    return devices[0] if devices else "/dev/dri/renderD128"
 
 
 def gpu_vendor():
     for f in sorted(glob.glob("/sys/class/drm/renderD*/device/vendor")):
         try:
-            v = open(f).read().strip()
+            with open(f) as vendor_file:
+                v = vendor_file.read().strip()
         except OSError:
             continue
         if v == "0x1002":
@@ -74,7 +81,7 @@ def _probe_encoder(gpu, codec="h265"):
     if gpu in ("amd", "intel") and plat.IS_WIN:
         cmd += ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=1", "-pix_fmt", "nv12", "-c:v", enc]
     elif gpu in ("amd", "intel"):
-        dev = vaapi_device()
+        dev = vaapi_device(gpu)
         cmd += ["-init_hw_device", f"vaapi=va:{dev}", "-filter_hw_device", "va", "-f", "lavfi", "-i",
                 "testsrc2=size=640x360:rate=25:duration=1", "-vf", "format=nv12,hwupload", "-c:v", enc]
     else:
@@ -84,22 +91,27 @@ def _probe_encoder(gpu, codec="h265"):
 
 
 def detect_gpus(probe=True, force=False):
+    if force:
+        _gpu_cache.clear()
     if _gpu_cache.get("v") is not None and not force:
         return list(_gpu_cache["v"])
     found = []
     if which("ffmpeg") and plat.IS_WIN:
         enc = _list_encoders()
         for name, g in (("hevc_nvenc", "nvidia"), ("hevc_amf", "amd"), ("hevc_qsv", "intel")):
-            if name in enc and _probe_encoder(g):
+            if any(encoder_name(c, g) in enc and (not probe or _probe_encoder(g, c))
+                   for c in ("h264", "h265")):
                 found.append(g)
     elif which("ffmpeg"):
         enc = _list_encoders()
-        if "hevc_nvenc" in enc and (os.path.exists("/dev/nvidiactl") or which("nvidia-smi")):
-            if not probe or _probe_encoder("nvidia"):
+        if ("hevc_nvenc" in enc or "h264_nvenc" in enc) and (os.path.exists("/dev/nvidiactl") or which("nvidia-smi")):
+            if not probe or any(_probe_encoder("nvidia", c) for c in ("h264", "h265")):
                 found.append("nvidia")
-        if "hevc_vaapi" in enc and os.path.exists(vaapi_device()):
+        if "hevc_vaapi" in enc or "h264_vaapi" in enc:
             vendor = gpu_vendor() or "amd"
-            if not probe or _probe_encoder(vendor):
+            if os.path.exists(vaapi_device(vendor)) and (not probe or any(
+                    encoder_name(c, vendor) in enc and _probe_encoder(vendor, c)
+                    for c in ("h264", "h265"))):
                 found.append(vendor)
     found.append("cpu")
     _gpu_cache["v"] = found
@@ -147,7 +159,7 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
         cmd += ["-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err"]
     vaapi = gpu in ("amd", "intel") and not plat.IS_WIN
     if vaapi:
-        cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device()}", "-filter_hw_device", "va"]
+        cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device(gpu)}", "-filter_hw_device", "va"]
     elif gpu == "nvidia":
         cmd += ["-hwaccel", "auto"]
     cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi), "-c:v", enc]
@@ -227,23 +239,27 @@ def _output_ok(dst, duration):
     return duration < 120 or _decodes_clean(dst, duration / 2)
 
 
-def gpu_works(gpu, codec="h265"):
+def gpu_works(gpu, codec="h265", on_text=None, settings=None):
     """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravou rozměrů jako u DVD) + kontrola dekódování."""
     if gpu == "cpu":
         return True
     cache = _gpu_cache.setdefault("ok", {})
-    key = (gpu, codec)
-    if key in cache:
-        return cache[key]
+    settings = settings or {}
+    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"), settings.get("crf"))
+    if cache.get(key):
+        return True
     ok = False
     tmp = tempfile.mkdtemp(prefix="df-gpu-")
     try:
         out = os.path.join(tmp, "test.mp4")
         s = {"codec": codec, "container": "mp4", "crf": 24, "preset": "medium", "deinterlace": "off",
              "resolution": "original", "audio": "none"}
+        s.update({k: settings[k] for k in ("vaapi_dev", "bitrate", "crf") if k in settings})
         cmd = build_command(["testsrc2=size=720x576:rate=25:duration=2,setsar=64/45"], out, s, gpu, src_args=["-f", "lavfi"])
-        rc, _o = run(cmd[:1] + ["-hide_banner", "-loglevel", "error"] + cmd[1:], timeout=90)
+        rc, probe_log = run(cmd[:1] + ["-hide_banner", "-loglevel", "error"] + cmd[1:], timeout=90)
         ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 1000 and _decodes_clean(out, 0, 5)
+        if not ok and on_text:
+            on_text(f"GPU probe ({encoder_name(codec, gpu)}, exit {rc}): {probe_log or 'output validation failed'}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     cache[key] = ok
@@ -254,8 +270,8 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
     avail = detect_gpus(probe=plat.IS_WIN)
     codec = s.get("codec", "h265")
     if gpu == "auto":
-        gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec)), "cpu")
-    elif gpu != "cpu" and (gpu not in avail or not gpu_works(gpu, codec)):
+        gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec, on_text, s)), "cpu")
+    elif gpu != "cpu" and (gpu not in avail or not gpu_works(gpu, codec, on_text, s)):
         if on_text:
             on_text(tr('Kodér {g} nepřešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
         gpu = "cpu"
@@ -283,5 +299,6 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
             except OSError:
                 pass
             if g != "cpu" and on_text:
+                on_text(str(e))
                 on_text(tr('Kódování na GPU selhalo, zkouším procesor (CPU)…'))
     raise last_err
