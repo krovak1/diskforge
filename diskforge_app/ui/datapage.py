@@ -5,7 +5,7 @@ from PyQt6.QtCore import QDir, QFileInfo, QMimeDatabase, QSize, QStorageInfo, Qt
 from PyQt6.QtGui import QFileSystemModel, QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QProgressBar,
-                             QPushButton, QSplitter, QStackedWidget, QToolButton, QTreeView, QTreeWidget,
+                             QPushButton, QSizePolicy, QSplitter, QStackedWidget, QToolButton, QTreeView, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import burner, images, mkiso, tasks
@@ -166,11 +166,7 @@ class EmptyDrop(QFrame):
         d = label(tr('nebo je vyberte ve správci souborů níže'), "Muted")
         d.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(d)
-        h = QHBoxLayout()
-        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h.addWidget(btn(tr('Přidat soubory…'), "plus", None, add_files))
-        h.addWidget(btn(tr('Přidat složku…'), "folder", None, add_dir))
-        v.addLayout(h)
+
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -256,13 +252,18 @@ class DataPage(JobPage):
         self.empty = EmptyDrop(self.pick_files, self.pick_dir)
         self.empty.dropped.connect(self.add_paths)
         self.tree_stack = QStackedWidget()
-        self.tree_stack.setMinimumHeight(180)
+        self.tree_stack.setMinimumHeight(120)
         self.tree_stack.addWidget(self.empty)
         self.tree_stack.addWidget(self.tree)
-        top.lay.addWidget(self.tree_stack)
+        top.lay.addWidget(self.tree_stack, 1)
         self.status = StatusLine()
         top.lay.addWidget(self.status)
-        self.lay.addWidget(top)
+        workspace = QSplitter(Qt.Orientation.Vertical)
+        workspace.setChildrenCollapsible(False)
+        workspace.setHandleWidth(8)
+        workspace.addWidget(top)
+        self.lay.setContentsMargins(24, 22, 24, 20)
+        self.lay.setSpacing(12)
 
         bottom = field_card(tr('Správce souborů'))
         bottom.lay.setSpacing(6)
@@ -320,9 +321,10 @@ class DataPage(JobPage):
         split.setChildrenCollapsible(False)
         self.side = QListWidget()
         self.side.setMinimumWidth(130)
-        self.side.setMaximumWidth(205)
+        self.side.setMaximumWidth(240)
         self.side.setFrameShape(QFrame.Shape.NoFrame)
-        self.side.setIconSize(QSize(24, 24))
+        self.side.setIconSize(QSize(20, 20))
+        self.side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.side.setUniformItemSizes(False)
         self.side.setStyleSheet(f"QListWidget{{background:{T['surface2']};border-radius:8px;}}"
                                 "QListWidget::item{padding:4px 6px;border-radius:6px;}")
@@ -344,8 +346,8 @@ class DataPage(JobPage):
         self.det.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.det.setUniformRowHeights(True)
         self.det.setDragEnabled(True)
-        self.det.setRootIsDecorated(True)
-        self.det.setItemsExpandable(True)
+        self.det.setRootIsDecorated(False)
+        self.det.setItemsExpandable(False)
         self.det.setColumnHidden(2, True)
         self.det.setStyleSheet(f"QTreeView{{background:{T['surface']};alternate-background-color:{T['surface2']};"
                                f"border:1px solid {T['border']};border-radius:8px;}}"
@@ -355,8 +357,8 @@ class DataPage(JobPage):
         h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         h.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.det.setColumnWidth(1, 110)
-        self.det.setColumnWidth(3, 140)
+        self.det.setColumnWidth(1, 125)
+        self.det.setColumnWidth(3, 165)
         self.det.doubleClicked.connect(self._open)
 
         self.lst = QListView()
@@ -377,12 +379,17 @@ class DataPage(JobPage):
         self.stack.addWidget(self.lst)
         split.addWidget(self.stack)
         split.setStretchFactor(1, 1)
-        split.setMinimumHeight(260)
-        split.setSizes([170, 600])
-        bottom.lay.addWidget(split)
+        split.setMinimumHeight(220)
+        split.setSizes([210, 600])
+        bottom.lay.addWidget(split, 1)
         self.fs_status = label("", "Muted")
         bottom.lay.addWidget(self.fs_status)
-        self.lay.addWidget(bottom)
+        workspace.addWidget(bottom)
+        workspace.setStretchFactor(0, 1)
+        workspace.setStretchFactor(1, 2)
+        workspace.setSizes([280, 480])
+        workspace.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.lay.addWidget(workspace, 1)
 
         self.label = QLineEdit("DATA")
         self.label.setPlaceholderText(tr('Popisek disku'))
@@ -396,9 +403,14 @@ class DataPage(JobPage):
         self.t_eject = Toggle(core.c.get("burn_eject"))
         self.side_lay.addWidget(SettingRow(tr('Ověřit po vypálení'), tr('Porovná disk s obrazem bajt po bajtu.'), self.t_verify))
         self.side_lay.addWidget(SettingRow(tr('Vysunout po dokončení'), "", self.t_eject))
+        self.side_lay.addWidget(label(tr('Struktura disku'), "H2"))
+        self.side_capacity = label("", "Muted", wrap=True)
+        self.side_lay.addWidget(self.side_capacity)
         self.go = btn(tr('Vypálit disk'), "burn", "Primary", self.start)
         self.save = btn(tr('Uložit jako ISO…'), "disc", None, self.save_iso)
         self.make_job_bar(self.go, self.save)
+        # JobPage adds a trailing stretch; this workspace should fill the viewport.
+        self.lay.takeAt(self.lay.count() - 1)
         self.size = 0
         self._trunc = False
         core.drives_changed.connect(self.drive.set_drives)
@@ -424,7 +436,7 @@ class DataPage(JobPage):
         self.b_add.setText("" if on else self._add_text)
         self.b_add.setToolTip(self._add_text)
         self.det.setColumnHidden(3, on)
-        self.side.setMaximumWidth(160 if on else 205)
+        self.side.setMaximumWidth(190 if on else 240)
 
     @staticmethod
     def _vsep():
@@ -780,6 +792,8 @@ class DataPage(JobPage):
         col = T["danger"] if over else (T["warn"] if used > cap * 0.9 else T["accent"])
         self.capbar.setStyleSheet(f"QProgressBar::chunk{{background:{col};border-radius:5px;}}")
         n = len(self.roots)
+        if hasattr(self, "side_capacity"):
+            self.side_capacity.setText(f"{self.medium.currentText()}\n{_size_text(used)} / {_size_text(cap)} · {used / cap:.0%}")
         if n:
             self.summary.setText(tr('{used} z {cap} · {n} položek').format(used=_size_text(used), cap=_size_text(cap), n=n))
         else:
