@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0 – test build
+- GPU: H.264 detection, vendor-aware VAAPI selection, explicit CQP, even frame dimensions and improved probe diagnostics.
+- Hardware validation and full regression testing pending.
+
 ## 2.1.0 – 2026-12-21
 - Data disc: new K3b-style disc structure (medium capacity bar, empty-state drop zone, file-type icons, sizes, context menu / Delete key) and a Dolphin-style file manager (places with icons, breadcrumbs, details / compact / icons views, hidden files, new folder, drag and drop)
 - DVD → MP4: more settings (CRF and bitrate presets, resolution incl. custom, H.264/H.265, MP4/MKV, speed, deinterlacing, audio, subtitles); tolerant VOB joining; finds the inserted disc by itself and re-mounts it by label if the mount disappears
