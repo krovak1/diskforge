@@ -130,10 +130,14 @@ def _tool(text, slot, checkable=False, ico=None):
         b.setIcon(app_icon(ico, None, 20))
         b.setIconSize(QSize(20, 20))
     b.setCursor(Qt.CursorShape.PointingHandCursor)
-    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     b.setCheckable(checkable)
     b.setAutoRaise(True)
-    b.setMinimumWidth(56)
+    b.setMinimumWidth(34)
+    b.setMinimumHeight(34)
+    b.setStyleSheet(f"QToolButton{{border:1px solid transparent;border-radius:7px;padding:5px;}}"
+                    f"QToolButton:hover{{background:{T['hover']};}}"
+                    f"QToolButton:checked{{background:{T['surface2']};border-color:{T['accent']};}}")
     b.setToolTip(text)
     b.clicked.connect(slot)
     return b
@@ -150,9 +154,10 @@ class EmptyDrop(QFrame):
         self.setStyleSheet(f"#DropEmpty{{border:2px dashed {T['border']};border-radius:12px;background:transparent;}}")
         v = QVBoxLayout(self)
         v.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.setSpacing(8)
+        v.setSpacing(10)
+        v.setContentsMargins(16, 16, 16, 16)
         ic = QLabel()
-        ic.setPixmap(pixmap("drop_box", T["muted"], 46))
+        ic.setPixmap(pixmap("drop_box", T["accent"], 42))
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(ic)
         t = label(tr('Přetáhněte sem soubory a složky'), "H3")
@@ -192,10 +197,13 @@ class DataPage(JobPage):
         self._nodes = 0
         self._hist, self._hi = [], -1
         self._cur = HOME
+        self.size = 0
+        self._compact_on = False
 
         top = field_card(tr('Struktura disku'))
         cap = QHBoxLayout()
-        cap.setSpacing(12)
+        top.lay.setSpacing(10)
+        cap.setSpacing(10)
         self.medium = QComboBox()
         for name, size in ((tr('CD-R 700 MB'), 734003200), (tr('DVD 4,7 GB'), 4700000000),
                            (tr('DVD DL 8,5 GB'), 8540000000), (tr('BD 25 GB'), 25025314816)):
@@ -207,18 +215,24 @@ class DataPage(JobPage):
         self.capbar = QProgressBar()
         self.capbar.setRange(0, 1000)
         self.capbar.setTextVisible(False)
-        self.capbar.setFixedHeight(10)
-        cap.addWidget(self.capbar, 1)
+        self.capbar.setFixedHeight(12)
+        cap.addStretch()
         self.summary = label(tr('Disk je zatím prázdný.'), "Muted")
         cap.addWidget(self.summary)
         top.lay.addLayout(cap)
+        top.lay.addWidget(self.capbar)
+        self.capbar.setToolTip(tr('Velikost'))
         bar = QHBoxLayout()
         bar.setSpacing(8)
         bar.addWidget(btn(tr('Přidat soubory…'), "plus", None, self.pick_files))
         bar.addWidget(btn(tr('Přidat složku…'), "folder_plus", None, self.pick_dir))
         bar.addStretch()
-        bar.addWidget(btn(tr('Odebrat'), "trash", None, self.remove_selected))
-        bar.addWidget(btn(tr('Vyčistit'), "x", None, self.clear))
+        self.remove_btn = btn(tr('Odebrat'), "trash", None, self.remove_selected)
+        self.remove_btn.setEnabled(False)
+        bar.addWidget(self.remove_btn)
+        self.clear_btn = btn(tr('Vyčistit'), "x", None, self.clear)
+        self.clear_btn.setEnabled(False)
+        bar.addWidget(self.clear_btn)
         top.lay.addLayout(bar)
         self.tree = DiscTree()
         self.tree.dropped.connect(self.add_paths)
@@ -228,7 +242,9 @@ class DataPage(JobPage):
         self.tree.setHeaderLabels([tr('Název'), tr('Velikost'), tr('Typ')])
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setIconSize(QSize(22, 22))
+        self.tree.setIconSize(QSize(20, 20))
+        self.tree.itemSelectionChanged.connect(lambda: self.remove_btn.setEnabled(any(
+            it.data(0, Qt.ItemDataRole.UserRole) in self.roots for it in self.tree.selectedItems())))
         self.tree.setIndentation(22)
         self.tree.setUniformRowHeights(True)
         self.tree.setStyleSheet("QTreeWidget::item{height:32px;}")
@@ -240,7 +256,7 @@ class DataPage(JobPage):
         self.empty = EmptyDrop(self.pick_files, self.pick_dir)
         self.empty.dropped.connect(self.add_paths)
         self.tree_stack = QStackedWidget()
-        self.tree_stack.setMinimumHeight(210)
+        self.tree_stack.setMinimumHeight(180)
         self.tree_stack.addWidget(self.empty)
         self.tree_stack.addWidget(self.tree)
         top.lay.addWidget(self.tree_stack)
@@ -251,7 +267,7 @@ class DataPage(JobPage):
         bottom = field_card(tr('Správce souborů'))
         bottom.lay.setSpacing(6)
         tb = QHBoxLayout()
-        tb.setSpacing(0)
+        tb.setSpacing(4)
         self.b_back = _tool(tr('Zpět'), self.go_back, ico="nav_back")
         self.b_fwd = _tool(tr('Vpřed'), self.go_forward, ico="nav_fwd")
         self.b_up = _tool(tr('Nahoru'), self.go_up, ico="nav_up")
@@ -274,11 +290,18 @@ class DataPage(JobPage):
         self._tbtn = [self.b_back, self.b_fwd, self.b_up, self.v_det, self.v_cmp, self.v_ico, self.b_new, self.b_hidden]
         self._add_text = tr('Přidat na disk')
         self._compact_on = False
-        bottom.lay.addLayout(tb)
+        toolbar = QFrame()
+        toolbar.setObjectName("DataToolbar")
+        toolbar.setStyleSheet(f"#DataToolbar{{background:{T['surface2']};border:1px solid {T['border']};border-radius:9px;}}")
+        tb.setContentsMargins(5, 4, 5, 4)
+        toolbar.setLayout(tb)
+        bottom.lay.addWidget(toolbar)
 
         crumb_row = QHBoxLayout()
         crumb_row.setSpacing(4)
-        self.crumbs = QWidget()
+        self.crumbs = QFrame()
+        self.crumbs.setObjectName("DataBreadcrumbs")
+        self.crumbs.setStyleSheet(f"#DataBreadcrumbs{{background:{T['surface2']};border:1px solid {T['border']};border-radius:8px;}}")
         self.crumb_lay = QHBoxLayout(self.crumbs)
         self.crumb_lay.setContentsMargins(4, 0, 4, 0)
         self.crumb_lay.setSpacing(0)
@@ -296,11 +319,13 @@ class DataPage(JobPage):
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         self.side = QListWidget()
-        self.side.setFixedWidth(205)
+        self.side.setMinimumWidth(130)
+        self.side.setMaximumWidth(205)
         self.side.setFrameShape(QFrame.Shape.NoFrame)
         self.side.setIconSize(QSize(24, 24))
         self.side.setUniformItemSizes(False)
-        self.side.setStyleSheet("QListWidget::item{padding:6px 6px;}")
+        self.side.setStyleSheet(f"QListWidget{{background:{T['surface2']};border-radius:8px;}}"
+                                "QListWidget::item{padding:4px 6px;border-radius:6px;}")
         self.side.itemClicked.connect(self._side_clicked)
         split.addWidget(self.side)
 
@@ -311,7 +336,7 @@ class DataPage(JobPage):
 
         self.det = QTreeView()
         self.det.setModel(self.model)
-        self.det.setIconSize(QSize(32, 32))
+        self.det.setIconSize(QSize(24, 24))
         self.det.setAlternatingRowColors(True)
         self.det.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.det.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -322,7 +347,9 @@ class DataPage(JobPage):
         self.det.setRootIsDecorated(True)
         self.det.setItemsExpandable(True)
         self.det.setColumnHidden(2, True)
-        self.det.setStyleSheet("QTreeView::item{height:40px;}")
+        self.det.setStyleSheet(f"QTreeView{{background:{T['surface']};alternate-background-color:{T['surface2']};"
+                               f"border:1px solid {T['border']};border-radius:8px;}}"
+                               "QTreeView::item{height:32px;}")
         h = self.det.header()
         h.setStretchLastSection(False)
         h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -338,6 +365,8 @@ class DataPage(JobPage):
         self.lst.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.lst.setDragEnabled(True)
         self.lst.setUniformItemSizes(True)
+        self.lst.setSpacing(4)
+        self.lst.setStyleSheet(f"QListView{{background:{T['surface']};border:1px solid {T['border']};border-radius:8px;}}")
         self.lst.setResizeMode(QListView.ResizeMode.Adjust)
         self.lst.setWrapping(True)
         self.lst.doubleClicked.connect(self._open)
@@ -348,7 +377,8 @@ class DataPage(JobPage):
         self.stack.addWidget(self.lst)
         split.addWidget(self.stack)
         split.setStretchFactor(1, 1)
-        split.setMinimumHeight(380)
+        split.setMinimumHeight(260)
+        split.setSizes([170, 600])
         bottom.lay.addWidget(split)
         self.fs_status = label("", "Muted")
         bottom.lay.addWidget(self.fs_status)
@@ -381,19 +411,20 @@ class DataPage(JobPage):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._set_compact(self.width() < 1150)
+        if hasattr(self, "_tbtn") and hasattr(self, "side"):
+            self._set_compact(self.width() < 1400)
 
     def _set_compact(self, on):
         if on == self._compact_on:
             return
         self._compact_on = on
-        style = Qt.ToolButtonStyle.ToolButtonIconOnly if on else Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+        style = Qt.ToolButtonStyle.ToolButtonIconOnly if on else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         for b in self._tbtn:
             b.setToolButtonStyle(style)
         self.b_add.setText("" if on else self._add_text)
         self.b_add.setToolTip(self._add_text)
         self.det.setColumnHidden(3, on)
-        self.side.setFixedWidth(172 if on else 205)
+        self.side.setMaximumWidth(160 if on else 205)
 
     @staticmethod
     def _vsep():
@@ -552,6 +583,8 @@ class DataPage(JobPage):
             name = (os.path.basename(pp.rstrip(os.sep)) or os.sep)
             b = QPushButton(name)
             b.setFlat(True)
+            b.setObjectName("Ghost")
+            b.setToolTip(pp)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             if i == len(parts) - 1:
                 f = b.font()
@@ -699,6 +732,7 @@ class DataPage(JobPage):
                     pass
         self.tree.expandToDepth(0)
         self.tree_stack.setCurrentIndex(1 if self.roots else 0)
+        self.clear_btn.setEnabled(bool(self.roots))
 
     def _fill(self, parent, path, depth):
         """Naplní větev a vrátí součet velikostí souborů (u zkrácených větví přibližně)."""
@@ -741,6 +775,7 @@ class DataPage(JobPage):
         cap = self.medium.currentData() or 1
         used = self.size
         self.capbar.setValue(min(1000, int(1000 * used / cap)))
+        self.capbar.setToolTip(f"{_size_text(used)} / {_size_text(cap)} ({used / cap:.0%})")
         over = used > cap
         col = T["danger"] if over else (T["warn"] if used > cap * 0.9 else T["accent"])
         self.capbar.setStyleSheet(f"QProgressBar::chunk{{background:{col};border-radius:5px;}}")
