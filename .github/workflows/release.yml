@@ -91,16 +91,16 @@ jobs:
       - name: Odstranit z vydání staré soubory, které už se nesestavují
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.version.outputs.v }}-beta.1
+          TAG: v${{ needs.version.outputs.v }}-beta.2
         run: |
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | while read -r n; do
             [ -f "out/$n" ] || gh release delete-asset "$TAG" "$n" -R "$GITHUB_REPOSITORY" -y
           done || true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.version.outputs.v }}-beta.1
+          tag_name: v${{ needs.version.outputs.v }}-beta.2
           target_commitish: ${{ github.sha }}
-          name: DiskForge ${{ needs.version.outputs.v }} Beta 1
+          name: DiskForge ${{ needs.version.outputs.v }} Beta 2
           prerelease: true
           make_latest: false
           body: "Experimental AMD VAAPI HEVC DVD encoding. Real GPU validation on Fedora is still required. Stable main is unchanged."
