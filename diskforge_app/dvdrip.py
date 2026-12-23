@@ -39,8 +39,57 @@ def titles(video_ts):
     return out
 
 
+def _bcd(b):
+    return (b >> 4) * 10 + (b & 0x0F)
+
+
+def _dvd_time(b):
+    """Čas z IFO (4 bajty BCD hh mm ss ff, horní 2 bity ff = snímková frekvence) v sekundách."""
+    fps = 30.0 if (b[3] >> 6) == 3 else 25.0
+    return _bcd(b[0]) * 3600 + _bcd(b[1]) * 60 + _bcd(b[2]) + _bcd(b[3] & 0x3F) / fps
+
+
+def ifo_duration(files):
+    """Délka titulu podle VTS_xx_0.IFO – součet jedinečných buněk všech PGC. 0 = IFO chybí nebo je nečitelné.
+    ffprobe nad VOB se splete, když tituly v jedné VTS začínají od nuly (časové značky se opakují)."""
+    if not files:
+        return 0.0
+    m = VOB.match(os.path.basename(files[0]))
+    if not m:
+        return 0.0
+    folder = os.path.dirname(files[0])
+    ifo = next((os.path.join(folder, f) for f in os.listdir(folder)
+                if f.upper() == f"VTS_{m.group(1)}_0.IFO"), None)
+    if not ifo:
+        return 0.0
+    try:
+        with open(ifo, "rb") as f:
+            d = f.read(4 * 1024 * 1024)
+        if d[:12] != b"DVDVIDEO-VTS":
+            return 0.0
+        pgcit = int.from_bytes(d[0xCC:0xD0], "big") * 2048
+        n = int.from_bytes(d[pgcit:pgcit + 2], "big")
+        cells, total = set(), 0.0
+        for i in range(n):
+            pgc = pgcit + int.from_bytes(d[pgcit + 8 + i * 8 + 4:pgcit + 8 + i * 8 + 8], "big")
+            ncell = d[pgc + 3]
+            pb = pgc + int.from_bytes(d[pgc + 0xE8:pgc + 0xEA], "big")
+            pos = pgc + int.from_bytes(d[pgc + 0xEA:pgc + 0xEC], "big")
+            for c in range(ncell):
+                key = (int.from_bytes(d[pos + c * 4:pos + c * 4 + 2], "big"), d[pos + c * 4 + 3])
+                if key not in cells:
+                    cells.add(key)
+                    total += _dvd_time(d[pb + c * 24 + 4:pb + c * 24 + 8])
+        return total
+    except (OSError, IndexError, ValueError):
+        return 0.0
+
+
 def probe_duration(files):
-    """Délka v sekundách (ffprobe nad spojenými VOB), případně odhad z velikosti."""
+    """Délka v sekundách: z IFO, jinak ffprobe nad spojenými VOB, případně odhad z velikosti."""
+    t = ifo_duration(files)
+    if t > 0:
+        return t
     src = "concat:" + "|".join(files) if len(files) > 1 else files[0]
     if which("ffprobe"):
         rc, out = run(["ffprobe", "-v", "error", "-analyzeduration", "100M", "-probesize", "100M",
@@ -64,9 +113,15 @@ def audio_streams(files):
     return res
 
 
+def fmt_duration(sec):
+    """1:42:05 nebo 3:27 (u krátkých titulů nemá smysl psát „0 min“)."""
+    sec = int(round(sec or 0))
+    h, m, s = sec // 3600, sec // 60 % 60, sec % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
 def describe(t):
-    mins = int(t["duration"] // 60)
-    return f"VTS {t['vts']} · {mins} min · {human_size(t['bytes'])}"
+    return f"VTS {t['vts']} · {fmt_duration(t['duration'])} · {human_size(t['bytes'])}"
 
 
 def looks_encrypted(files, max_sectors=512):

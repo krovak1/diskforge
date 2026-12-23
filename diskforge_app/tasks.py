@@ -217,6 +217,8 @@ def _tmpdir(prefix):
 def _burn_or_save(ctl, iso, dev, save_iso, speed, mode, verify, eject_after, dummy, span):
     """Buď uloží ISO do souboru (save_iso), nebo ho vypálí na disk v mechanice dev."""
     if save_iso:
+        if not save_iso.lower().endswith(".iso"):
+            save_iso += ".iso"
         os.makedirs(os.path.dirname(os.path.abspath(save_iso)), exist_ok=True)
         shutil.move(iso, save_iso)
         return {"path": save_iso, "message": tr('Obraz {name} vytvořen ({size}).').format(
@@ -404,7 +406,7 @@ def task_video_dvd(ctl, files, label, dev="", standard="pal", speed="auto", veri
 
 
 def task_dvd_to_video(ctl, source, outdir, vts_list, settings, gpu="auto", name=""):
-    """DVD (disk / ISO / složka VIDEO_TS) → MP4 nebo MKV, H.265 / H.264, na GPU nebo CPU."""
+    """DVD (disk / ISO / složka VIDEO_TS) → MP4, MKV nebo AVI (H.264 nebo Xvid), na GPU nebo CPU."""
     if not audio.which("ffmpeg"):
         raise TaskError(tr('Chybí nástroj „ffmpeg“ (balíček „ffmpeg“).'))
     ext = "." + settings.get("container", "mp4")

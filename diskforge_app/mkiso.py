@@ -12,7 +12,9 @@ class MkisoError(Exception):
 
 
 def volume_label(text):
-    t = re.sub(r"[^A-Za-z0-9_ .-]", "_", text or "DISK").strip()
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFKD", text or "DISK") if not unicodedata.combining(c))
+    t = re.sub(r"[^A-Za-z0-9_ .-]", "_", t).strip()
     return (t or "DISK")[:32]
 
 
@@ -32,17 +34,17 @@ def build_command(folder, out, label, dvd_video=False):
     if dvd_video:                       # DVD-Video: raději genisoimage s UDF (přehrávače ho čekají)
         exe = which("genisoimage") or which("mkisofs")
         if exe:
-            return [exe, "-dvd-video", "-udf", "-V", label, "-o", out, folder]
+            return [exe, "-input-charset", "utf-8", "-dvd-video", "-udf", "-V", label, "-o", out, folder]
         if which("xorriso"):
             # xorriso zná jen ISO 9660 (bez UDF); soubory DVD mají jména 8.3, takže to většina přehrávačů přečte
-            return ["xorriso", "-as", "mkisofs", "-iso-level", "1", "-V", label, "-o", out, folder]
+            return ["xorriso", "-as", "mkisofs", "-input-charset", "UTF-8", "-iso-level", "1", "-V", label, "-o", out, folder]
         return None
     if which("xorriso"):
-        return ["xorriso", "-as", "mkisofs", "-iso-level", "3", "-r", "-J", "-joliet-long",
+        return ["xorriso", "-as", "mkisofs", "-input-charset", "UTF-8", "-iso-level", "3", "-r", "-J", "-joliet-long",
                 "-V", label, "-o", out, folder]
     exe = which("genisoimage") or which("mkisofs")
     if exe:
-        return [exe, "-iso-level", "3", "-r", "-J", "-joliet-long", "-udf", "-V", label, "-o", out, folder]
+        return [exe, "-input-charset", "utf-8", "-iso-level", "3", "-r", "-J", "-joliet-long", "-udf", "-V", label, "-o", out, folder]
     return None
 
 
@@ -211,13 +213,13 @@ def items_to_iso(items, out, label, on_progress=None, on_text=None, cancel=None)
         raise MkisoError(tr('Není vybrán žádný soubor.'))
     exe = which("xorriso")
     if exe:
-        cmd = [exe, "-as", "mkisofs", "-iso-level", "3", "-r", "-J", "-joliet-long", "-V", volume_label(label),
+        cmd = [exe, "-as", "mkisofs", "-input-charset", "UTF-8", "-iso-level", "3", "-r", "-J", "-joliet-long", "-V", volume_label(label),
                "-o", out, "-graft-points"] + graft_args(items)
     else:
         exe = which("genisoimage") or which("mkisofs")
         if not exe:
             return pycdlib_iso(item_entries(items), out, label, 3, False, on_progress, cancel)
-        cmd = [exe, "-iso-level", "3", "-r", "-J", "-joliet-long", "-V", volume_label(label), "-o", out,
+        cmd = [exe, "-input-charset", "utf-8", "-iso-level", "3", "-r", "-J", "-joliet-long", "-V", volume_label(label), "-o", out,
                "-graft-points"] + graft_args(items)
     return _run_iso(cmd, out, max(items_size(items), 1), on_progress, on_text, cancel)
 

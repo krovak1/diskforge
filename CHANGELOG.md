@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.5
+- Data discs and ISO images keep Czech and other non-ASCII file names in Joliet (Windows) instead of replacing them with "_".
+- Volume labels drop diacritics instead of replacing letters with "_" (Dovolená → Dovolena).
+- DVD → video: title length is read from the IFO, so titles with several films in one VTS show the right length and progress.
+- DVD → video: profile names say H.264, lengths are shown as m:ss / h:mm:ss, the longest title is marked as the main film,
+  manual changes switch the profile to custom, a typed resolution is used, and an empty output folder or an unscanned source is reported.
+- Audio CD: CD-Text strips diacritics outside Latin-1 (ř → r) instead of "?", and the TOC uses relative WAV names, so burning works
+  even when the user's folder path contains such characters. cdrdao now runs in the CUE/TOC folder.
+- "Save as ISO" always adds the .iso extension.
+
 ## 2.3.3
 - Convert DVD titles without an audio track and verify that tiny output files contain a decodable frame.
 - Try alternate AMD HEVC VAAPI settings when applicable before falling back to CPU. Reuse probe results within each DVD batch.

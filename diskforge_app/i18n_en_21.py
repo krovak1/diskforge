@@ -72,7 +72,7 @@ EXTRA = {
     'Vybrané soubory se zapíšou na disk v mechanice {dev}. Zápis nelze vrátit zpět.': 'The selected files will be written to the disc in drive {dev}. This cannot be undone.',
     'Další položky skryty': 'More items hidden',
     'DVD → MP4': 'DVD → MP4',
-    'Převede DVD, ISO nebo složku VIDEO_TS na MP4/MKV. Nastavte kodek, kvalitu, datový tok i rozlišení.': 'Converts a DVD, ISO or VIDEO_TS folder to MP4/MKV. Set the codec, quality, bitrate and resolution.',
+    'Převede DVD, ISO nebo složku VIDEO_TS na MP4, MKV nebo AVI. Nastavte kodek, kvalitu, datový tok i rozlišení.': 'Converts a DVD, ISO or VIDEO_TS folder to MP4, MKV or AVI. Set the codec, quality, bitrate and resolution.',
     'Podle kvality (CRF)': 'By quality (CRF)',
     'Zdroj': 'Source',
     'Disk v mechanice, soubor ISO nebo složka VIDEO_TS': 'Disc in a drive, an ISO file or a VIDEO_TS folder',

@@ -120,7 +120,9 @@ def burn(image, dev, speed="auto", mode="sao", dummy=False, eject_after=False, o
         elif on_text:
             on_text(line)
 
-    rc, cancelled = stream(cmd, on_line, cancel)
+    # cdrdao hledá soubory z CUE/TOC relativně k aktuální složce
+    cwd = os.path.dirname(os.path.abspath(image)) if tool == "cdrdao" else None
+    rc, cancelled = stream(cmd, on_line, cancel, cwd=cwd)
     if cancelled:
         raise Cancelled()
     if rc != 0:

@@ -107,9 +107,16 @@ def to_pcm(src, dst, duration=0, on_progress=None, cancel=None):
 
 
 def _cdtext(s):
-    """CD-Text je jen Latin-1 a bez uvozovek."""
-    s = (s or "").replace('"', "'").replace("\\", "/")
-    return s.encode("latin-1", "replace").decode("latin-1").replace("?", "?")[:80]
+    """CD-Text je jen Latin-1 a bez uvozovek. Znaky mimo Latin-1 (ř, č, ě, ů…) se zbaví háčku místo „?“."""
+    import unicodedata
+    out = []
+    for ch in (s or "").replace('"', "'").replace("\\", "/"):
+        if ord(ch) < 256:
+            out.append(ch)
+        else:
+            base = "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
+            out.append(base if base and all(ord(c) < 256 for c in base) else "?")
+    return "".join(out)[:80]
 
 
 def _msf(sec):
@@ -128,7 +135,11 @@ def write_toc(tracks, toc_path, title="", performer="", gap=2.0):
                   f'    PERFORMER "{_cdtext(t.get("artist") or performer)}"', "  }", "}"]
         if i > 0 and gap > 0:
             lines.append(f"PREGAP {_msf(gap)}")
-        lines += [f'FILE "{t["wav"]}" 0', ""]
+        # cdrdao se spouští ve složce TOC – relativní název obejde cesty, které nejdou zapsat v Latin-1
+        wav = t["wav"]
+        if os.path.dirname(os.path.abspath(wav)) == os.path.dirname(os.path.abspath(toc_path)):
+            wav = os.path.basename(wav)
+        lines += [f'FILE "{wav}" 0', ""]
     with open(toc_path, "w", encoding="latin-1", errors="replace") as f:
         f.write("\n".join(lines))
     return toc_path

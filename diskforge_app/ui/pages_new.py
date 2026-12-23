@@ -80,7 +80,7 @@ class BitrateBox(QComboBox):
 
 class DvdRipPage(JobPage):
     title = tr('DVD → MP4')
-    subtitle = tr('Převede DVD, ISO nebo složku VIDEO_TS na MP4/MKV. Nastavte kodek, kvalitu, datový tok i rozlišení.')
+    subtitle = tr('Převede DVD, ISO nebo složku VIDEO_TS na MP4, MKV nebo AVI. Nastavte kodek, kvalitu, datový tok i rozlišení.')
     kinds = ("dvdrip",)
 
     def __init__(self, core, win):
@@ -171,7 +171,22 @@ class DvdRipPage(JobPage):
         self.field(tr('Složka'), out_row)
         self.go = btn(tr('Převést na video'), "film", "Primary", self.start)
         self.make_job_bar(self.go)
+        self._applying = False
         self.apply_profile()
+        for w in (self.codec, self.cont, self.preset, self.res):
+            w.currentIndexChanged.connect(self._to_custom)
+        self.crf.valueChanged.connect(self._to_custom)
+        self.res.editTextChanged.connect(self._to_custom)
+
+    def _to_custom(self, *_):
+        """Ruční změna parametrů přepne profil na „Vlastní nastavení“."""
+        if self._applying or self.profile.currentData() == "custom":
+            return
+        i = self.profile.findData("custom")
+        if i >= 0:
+            self.profile.blockSignals(True)
+            self.profile.setCurrentIndex(i)
+            self.profile.blockSignals(False)
 
     def pick_drive(self):
         self.warn.setVisible(True)
@@ -223,11 +238,13 @@ class DvdRipPage(JobPage):
         d = transcode.PROFILES.get(p)
         if not d:
             return
+        self._applying = True
         self.codec.setCurrentIndex(max(0, self.codec.findData(d["codec"])))
         self.cont.setCurrentIndex(max(0, self.cont.findData(d["container"])))
         self.crf.setValue(d["crf"])
         self.preset.setCurrentIndex(max(0, self.preset.findData(d["preset"])))
         self.res.setCurrentIndex(max(0, self.res.findData(d["resolution"])))
+        self._applying = False
 
     def scan(self):
         src = self.source.text().strip()
@@ -240,14 +257,18 @@ class DvdRipPage(JobPage):
         def done(ts):
             self.scan_btn.setEnabled(True)
             self.titles = ts
+            self._scanned = src
             self.tbl.setRowCount(len(ts))
             for r, t in enumerate(ts):
                 chk = QTableWidgetItem()
                 chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
                 chk.setCheckState(Qt.CheckState.Checked)
                 self.tbl.setItem(r, 0, chk)
-                self.tbl.setItem(r, 1, item(tr('Titul VTS {n}').format(n=t["vts"])))
-                self.tbl.setItem(r, 2, item(f"{int(t['duration'] // 60)} min"))
+                name = tr('Titul VTS {n}').format(n=t["vts"])
+                if r == 0 and len(ts) > 1:          # tituly jsou seřazené od nejdelšího
+                    name += "  ·  " + tr('hlavní film')
+                self.tbl.setItem(r, 1, item(name))
+                self.tbl.setItem(r, 2, item(dvdrip.fmt_duration(t["duration"])))
                 self.tbl.setItem(r, 3, item(images.human_size(t["bytes"])))
                 self.tbl.setRowHeight(r, 38)
             enc = [t for t in ts if t.get("encrypted")]
@@ -271,9 +292,16 @@ class DvdRipPage(JobPage):
                 out.append(self.titles[r]["vts"])
         return out
 
+    def _resolution(self):
+        """Vybraná položka, nebo ručně napsaná výška (editovatelné pole nechává starou položku jako aktuální)."""
+        t = self.res.currentText().strip()
+        if self.res.currentIndex() >= 0 and t == self.res.itemText(self.res.currentIndex()):
+            return self.res.currentData()
+        return t or "original"
+
     def _settings(self):
         return {"codec": self.codec.currentData(), "container": self.cont.currentData(), "crf": self.crf.value(),
-                "preset": self.preset.currentData(), "resolution": self.res.currentData() or self.res.currentText().strip(),
+                "preset": self.preset.currentData(), "resolution": self._resolution(),
                 "bitrate": self.bitrate.value(), "deinterlace": self.deint.currentData(),
                 "audio": self.audio_m.currentData(), "audio_all": self.t_all_audio.isChecked(),
                 "subs": self.t_subs.isChecked(), "audio_br": "192k"}
@@ -282,8 +310,11 @@ class DvdRipPage(JobPage):
         src = self.source.text().strip()
         vts = self._selected()
         outdir = self.outdir.text().strip()
-        if not src or not vts:
+        if not src or not vts or getattr(self, "_scanned", None) != src:
             self.toast(tr('Načtěte tituly a vyberte aspoň jeden k převodu.'), "warn")
+            return
+        if not outdir:
+            self.toast(tr('Vyberte složku, kam se video uloží.'), "warn")
             return
         bad = [t for t in self.titles if t["vts"] in vts and t.get("encrypted")]
         if bad:

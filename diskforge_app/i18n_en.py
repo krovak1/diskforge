@@ -344,9 +344,9 @@ MESSAGES = {
     'Vypálí běžné CD nebo DVD se soubory a složkami (zálohy, fotky, dokumenty…).': 'Burns an ordinary data CD or DVD with files and folders (backups, photos, documents…).',
     'Vypálí MP3, FLAC, OGG nebo WAV jako audio CD – a převede audio CD na MP3, FLAC nebo OGG včetně názvů z internetu.': 'Burns MP3, FLAC, OGG or WAV as an audio CD – and converts audio CDs to MP3, FLAC or OGG, including track names from the internet.',
     'Vypálí filmy z MP4, AVI, MKV a dalších na DVD, které přehraje obyčejný DVD přehrávač.': 'Burns movies from MP4, AVI, MKV and more to a DVD that any ordinary DVD player can play.',
-    'Vyvážená kvalita (H.265, MP4)': 'Balanced quality (H.265, MP4)',
-    'Malý soubor (H.265, MKV)': 'Small file (H.265, MKV)',
-    'Archivace (H.265, vysoká kvalita)': 'Archive (H.265, high quality)',
+    'Vyvážená kvalita (H.264, MP4)': 'Balanced quality (H.264, MP4)',
+    'Malý soubor (H.264, MKV)': 'Small file (H.264, MKV)',
+    'Archivace (H.264, vysoká kvalita)': 'Archive (H.264, high quality)',
     'Nejlepší kompatibilita (H.264, MP4)': 'Best compatibility (H.264, MP4)',
     'Rychlá komprese (H.264)': 'Fast compression (H.264)',
     '— Vlastní nastavení —': '— Custom settings —',
@@ -461,4 +461,5 @@ MESSAGES = {
     'Disk není prázdný. Přepisovatelný disk nejdřív vymažte (Nástroje → Vymazat disk).': 'The disc is not blank. Erase a rewritable disc first (Tools → Erase disc).',
     'Soubor s daty odkazovaný v CUE neexistuje.': 'The data file referenced in the CUE does not exist.',
     'Obraz neobsahuje datovou stopu (jen audio?).': 'The image has no data track (audio only?).',
+    'Vyberte složku, kam se video uloží.': 'Choose the folder where the video will be saved.',
 }

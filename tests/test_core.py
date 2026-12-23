@@ -287,7 +287,16 @@ def test_folder_to_iso():
     ctl = Ctl()
     res = tasks.task_iso(ctl, src, out, "Můj disk č.1")
     pvd = images.iso_pvd(out)
-    assert pvd and pvd["label"] == "M_j disk _.1" and res["path"] == out
+    assert pvd and pvd["label"] == "Muj disk c.1" and res["path"] == out
+    try:                                    # Joliet (Windows) musí mít česká jména, ne „_“
+        import pycdlib
+        iso = pycdlib.PyCdlib()
+        iso.open(out)
+        names = [f for _d, _ds, fs in iso.walk(joliet_path="/") for f in fs]
+        iso.close()
+        assert "č.txt" in names, names
+    except ImportError:
+        pass
     assert ctl.prog and ctl.prog[-1][0] == 1.0
     assert mkiso.volume_label("") == "DISK" and len(mkiso.volume_label("x" * 50)) == 32
     try:
@@ -520,6 +529,47 @@ def test_i18n_plural():
     from diskforge_app import i18n
     assert [i18n.plural_word(n, "chyba", "chyby", "chyb") for n in (1, 2, 5)] == ["chyba", "chyby", "chyb"]
 
+
+
+def test_cdtext_and_toc():
+    from diskforge_app import audio
+    assert audio._cdtext('Bouřka "nad" městem') == "Bourka 'nad' mestem"
+    assert audio._cdtext("Žluťoučký kůň") == "Zlutoucký kun"
+    d = tempfile.mkdtemp(dir=TMP)
+    toc = audio.write_toc([{"wav": os.path.join(d, "01.wav"), "title": "Čtyři", "artist": "Řeka"}], os.path.join(d, "disc.toc"))
+    t = open(toc, encoding="latin-1").read()
+    assert 'FILE "01.wav" 0' in t and 'TITLE "Ctyri"' in t
+
+
+def test_dvd_duration_helpers():
+    from diskforge_app import dvdrip
+    assert dvdrip.fmt_duration(27) == "0:27" and dvdrip.fmt_duration(6125) == "1:42:05"
+    assert dvdrip._dvd_time(bytes([0x01, 0x42, 0x05, 0x40 | 0x12])) == 3600 + 42 * 60 + 5 + 12 / 25
+    assert dvdrip.ifo_duration([]) == 0.0
+
+
+def test_dvd_video_roundtrip_duration():
+    """Dvě videa v jedné VTS: délka z IFO musí být součet (ffprobe nad VOB vrátí jen poslední film)."""
+    import shutil as _sh
+    import subprocess
+    from diskforge_app import dvdrip
+    if not (_sh.which("ffmpeg") and _sh.which("dvdauthor") and _sh.which("xorriso")):
+        return
+    d = tempfile.mkdtemp(dir=TMP)
+    vids = []
+    for i, (size, dur) in enumerate((("640x480", 6), ("1280x720", 4))):
+        v = os.path.join(d, f"v{i}.mp4")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={size}:rate=25:duration={dur}",
+                        "-f", "lavfi", "-i", f"sine=duration={dur}", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                        "-shortest", v], check=True)
+        vids.append(v)
+    iso = os.path.join(d, "dvd.iso")
+    tasks.task_video_dvd(Ctl(), vids, "TEST", save_iso=iso[:-4])
+    assert os.path.exists(iso)
+    ext = os.path.join(d, "ext")
+    subprocess.run(["xorriso", "-osirrox", "on", "-indev", iso, "-extract", "/", ext], capture_output=True, check=True)
+    ts = dvdrip.titles(os.path.join(ext, "VIDEO_TS"))
+    assert len(ts) == 1 and 9.5 < dvdrip.probe_duration(ts[0]["files"]) < 10.5, [dvdrip.probe_duration(t["files"]) for t in ts]
 
 if __name__ == "__main__":
     fails = 0
