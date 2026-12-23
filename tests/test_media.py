@@ -215,7 +215,7 @@ def test_dvd_to_h265(dvd_iso):
     s = dict(transcode.PROFILES["balanced"], container="mp4", crf=28, audio="aac", deinterlace="auto", resolution="480p")
     cmd = transcode.build_command(["/a.vob"], "/o.mp4", s, "amd")
     j = " ".join(cmd)
-    assert "hevc_vaapi" in j and "-global_quality 28" in j and "format=nv12,hwupload" in j and "-crf" not in j and "hvc1" in j, j
+    assert "hevc_vaapi" in j and "-rc_mode CQP" in j and "-qp 28" in j and "bwdif=" in j and "-hwaccel none" in j and "format=nv12,hwupload" in j and "-crf" not in j and "hvc1" in j, j
     cmd = " ".join(transcode.build_command(["/a.vob"], "/o.mkv", dict(s, container="mkv", codec="h264"), "nvidia"))
     assert "h264_nvenc" in cmd and "-cq 28" in cmd and "hvc1" not in cmd, cmd
     cmd = " ".join(transcode.build_command(["/a.vob", "/b.vob"], "/o.mp4", s, "cpu"))
