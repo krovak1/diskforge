@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.2
+- Reject GPU video with decoder errors even when FFmpeg returns success.
+- Compare the first three seconds of AMD VAAPI HEVC output with the source and retry on CPU if validation fails.
+- Align resized AMD HEVC frames to 64-pixel widths and preserve display aspect ratio. Hardware verification is pending.
+
+## 2.3.1
+- Preserve native DVD dimensions for AMD HEVC and let FFmpeg select the rate control mode.
+
 ## 2.3.0
 - GPU: H.264 detection, vendor-aware VAAPI selection, explicit CQP, even frame dimensions and improved probe diagnostics.
 - Preview regression workflow passed; AMD RX 6600 HEVC conversion verified on short DVD titles.

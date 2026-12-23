@@ -7,7 +7,7 @@ import threading
 
 APP_NAME = "DiskForge"
 APP_ID = "diskforge"
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 GITHUB_REPO = "krovak1/diskforge"
 
 HOME = os.path.expanduser("~")
