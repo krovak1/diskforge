@@ -1,8 +1,7 @@
 name: Release
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [developer-hevc]
     paths-ignore: ["README.md", "README.cs.md", "CHANGELOG.md"]
   workflow_dispatch:
 
@@ -10,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release
+  group: release-hevc-beta
   cancel-in-progress: false
 
 jobs:
@@ -20,7 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg dvdauthor cdparanoia genisoimage cdrdao xorriso python3-pyqt6 python3-pyqt6.qtsvg libegl1 libgl1 python3-pip && pip install --break-system-packages pycdlib
       - run: |
-          for t in tests/test_*.py; do QT_QPA_PLATFORM=offscreen python3 "$t"; done
+          set -e
+          for t in tests/test_*.py; do QT_QPA_PLATFORM=offscreen PYTHONPATH=. /usr/bin/python3 "$t"; done
 
   version:
     runs-on: ubuntu-latest
@@ -91,16 +91,19 @@ jobs:
       - name: Odstranit z vydání staré soubory, které už se nesestavují
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.version.outputs.v }}
+          TAG: v${{ needs.version.outputs.v }}-beta.1
         run: |
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | while read -r n; do
             [ -f "out/$n" ] || gh release delete-asset "$TAG" "$n" -R "$GITHUB_REPOSITORY" -y
           done || true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.version.outputs.v }}
+          tag_name: v${{ needs.version.outputs.v }}-beta.1
           target_commitish: ${{ github.sha }}
-          name: DiskForge ${{ needs.version.outputs.v }}
+          name: DiskForge ${{ needs.version.outputs.v }} Beta 1
+          prerelease: true
+          make_latest: false
+          body: "Experimental AMD VAAPI HEVC DVD encoding. Real GPU validation on Fedora is still required. Stable main is unchanged."
           files: out/*
           overwrite_files: true
           generate_release_notes: true
