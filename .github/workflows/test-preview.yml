@@ -1,7 +1,7 @@
 name: Preview tests
 on:
   push:
-    branches: [fix/dvd-gpu-vaapi]
+    branches: [fix/dvd-gpu-vaapi, developer-hevc]
   workflow_dispatch:
 permissions:
   contents: read
