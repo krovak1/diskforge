@@ -127,12 +127,12 @@ def test_gpu_command_windows():
     old = plat.IS_WIN
     plat.IS_WIN = True
     try:
-        st = {"codec": "h265", "container": "mp4", "crf": 22, "preset": "medium", "resolution": "", "deinterlace": False,
+        st = {"codec": "h264", "container": "mp4", "crf": 22, "preset": "medium", "resolution": "", "deinterlace": False,
               "audio": "aac", "subs": False, "bitrate": 0}
         amd = " ".join(transcode.build_command(["C:\\a.vob"], "C:\\o.mp4", st, "amd"))
-        assert "hevc_amf" in amd and "vaapi" not in amd and "nv12" in amd, amd
-        assert "hevc_qsv" in " ".join(transcode.build_command(["C:\\a.vob"], "C:\\o.mp4", st, "intel"))
-        assert "hevc_nvenc" in " ".join(transcode.build_command(["C:\\a.vob"], "C:\\o.mp4", st, "nvidia"))
+        assert "h264_amf" in amd and "vaapi" not in amd and "nv12" in amd, amd
+        assert "h264_qsv" in " ".join(transcode.build_command(["C:\\a.vob"], "C:\\o.mp4", st, "intel"))
+        assert "h264_nvenc" in " ".join(transcode.build_command(["C:\\a.vob"], "C:\\o.mp4", st, "nvidia"))
     finally:
         plat.IS_WIN = old
 

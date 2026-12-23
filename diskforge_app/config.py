@@ -7,7 +7,7 @@ import threading
 
 APP_NAME = "DiskForge"
 APP_ID = "diskforge"
-VERSION = "2.3.3"
+VERSION = "2.3.4"
 GITHUB_REPO = "krovak1/diskforge"
 
 HOME = os.path.expanduser("~")
@@ -98,7 +98,7 @@ DEFAULTS = {
     "audio_gap": True,            # 2 s pauza mezi skladbami audio CD
     "audio_fmt": "mp3:V0",        # výstup při čtení audio CD
     "conv_profile": "balanced",   # převod DVD → video (podle MediaForge)
-    "conv_codec": "h265",
+    "conv_codec": "h264",
     "conv_container": "mp4",
     "conv_crf": 24,
     "conv_preset": "medium",

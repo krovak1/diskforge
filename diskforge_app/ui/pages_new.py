@@ -111,11 +111,12 @@ class DvdRipPage(JobPage):
         self.profile.currentIndexChanged.connect(self.apply_profile)
 
         self.codec = QComboBox()
-        self.codec.addItem("H.265 / HEVC – menší soubory", "h265")
         self.codec.addItem(tr('H.264 – nejlepší kompatibilita'), "h264")
+        self.codec.addItem("Xvid (MPEG-4 ASP, CPU)", "xvid")
         self.cont = QComboBox()
         self.cont.addItem("MP4", "mp4")
         self.cont.addItem("MKV", "mkv")
+        self.cont.addItem("AVI", "avi")
         self.gpu = QComboBox()
         self.gpu.addItem(tr('Automaticky (GPU po ověření, jinak procesor)'), "auto")
         for g in transcode.detect_gpus(probe=False):

@@ -1,8 +1,7 @@
-"""Převod videa (DVD → H.265/H.264 v MP4/MKV) s podporou GPU: AMD/Intel VAAPI, NVIDIA NVENC, jinak CPU.
+"""Převod videa (DVD → H.264/Xvid v MP4/MKV) s podporou GPU: AMD/Intel VAAPI, NVIDIA NVENC, jinak CPU.
 Nastavení a postupy vycházejí z aplikace MediaForge.
 
 GPU se používá jen tehdy, když projde zkušebním kódováním (a výsledek jde čistě dekódovat); jinak se převádí na procesoru.
-Důvod: HEVC přes VAAPI na některých kartách AMD (starší ffmpeg než 6.1, nevhodné rozměry snímku) vytváří poškozený obraz.
 """
 import glob
 import os
@@ -17,9 +16,9 @@ from .images import Cancelled
 from .procs import run, which
 
 PROFILES = {
-    "balanced": {"codec": "h265", "container": "mp4", "crf": 24, "preset": "medium", "resolution": "original"},
-    "small": {"codec": "h265", "container": "mkv", "crf": 28, "preset": "medium", "resolution": "original"},
-    "archive": {"codec": "h265", "container": "mkv", "crf": 20, "preset": "slow", "resolution": "original"},
+    "balanced": {"codec": "h264", "container": "mp4", "crf": 24, "preset": "medium", "resolution": "original"},
+    "small": {"codec": "h264", "container": "mkv", "crf": 28, "preset": "medium", "resolution": "original"},
+    "archive": {"codec": "h264", "container": "mkv", "crf": 20, "preset": "slow", "resolution": "original"},
     "compat": {"codec": "h264", "container": "mp4", "crf": 21, "preset": "medium", "resolution": "original"},
     "fast": {"codec": "h264", "container": "mp4", "crf": 26, "preset": "veryfast", "resolution": "original"},
 }
@@ -57,14 +56,16 @@ def gpu_vendor():
 
 
 def encoder_name(codec, gpu):
-    base = "hevc" if codec == "h265" else "h264"
+    if codec == "xvid":
+        return "libxvid"
+    base = "h264"
     if gpu == "nvidia":
         return f"{base}_nvenc"
     if gpu in ("amd", "intel"):
         if plat.IS_WIN:
             return f"{base}_amf" if gpu == "amd" else f"{base}_qsv"
         return f"{base}_vaapi"
-    return "libx265" if codec == "h265" else "libx264"
+    return "libx264"
 
 
 def _list_encoders():
@@ -75,7 +76,7 @@ def _list_encoders():
     return out
 
 
-def _probe_encoder(gpu, codec="h265"):
+def _probe_encoder(gpu, codec="h264"):
     enc = encoder_name(codec, gpu)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if gpu in ("amd", "intel") and plat.IS_WIN:
@@ -99,20 +100,20 @@ def detect_gpus(probe=True, force=False):
     found = []
     if which("ffmpeg") and plat.IS_WIN:
         enc = _list_encoders()
-        for name, g in (("hevc_nvenc", "nvidia"), ("hevc_amf", "amd"), ("hevc_qsv", "intel")):
+        for name, g in (("h264_nvenc", "nvidia"), ("h264_amf", "amd"), ("h264_qsv", "intel")):
             if any(encoder_name(c, g) in enc and (not probe or _probe_encoder(g, c))
-                   for c in ("h264", "h265")):
+                   for c in ("h264",)):
                 found.append(g)
     elif which("ffmpeg"):
         enc = _list_encoders()
-        if ("hevc_nvenc" in enc or "h264_nvenc" in enc) and (os.path.exists("/dev/nvidiactl") or which("nvidia-smi")):
-            if not probe or any(_probe_encoder("nvidia", c) for c in ("h264", "h265")):
+        if ("h264_nvenc" in enc) and (os.path.exists("/dev/nvidiactl") or which("nvidia-smi")):
+            if not probe or any(_probe_encoder("nvidia", c) for c in ("h264",)):
                 found.append("nvidia")
-        if "hevc_vaapi" in enc or "h264_vaapi" in enc:
+        if "h264_vaapi" in enc:
             vendor = gpu_vendor() or "amd"
             if os.path.exists(vaapi_device(vendor)) and (not probe or any(
                     encoder_name(c, vendor) in enc and _probe_encoder(vendor, c)
-                    for c in ("h264", "h265"))):
+                    for c in ("h264",))):
                 found.append(vendor)
     found.append("cpu")
     _gpu_cache[cache_key] = found
@@ -136,56 +137,45 @@ def resolution_height(value):
     return int(m.group(1)) if m else 0
 
 
-def _video_filters(s, hw_upload, amd_hevc=False):
+def _video_filters(s, hw_upload):
     vf = []
     if s.get("deinterlace", "auto") != "off":
         vf.append("yadif=mode=0:deint=" + ("interlaced" if s.get("deinterlace", "auto") == "auto" else "all"))
-    # Preserve native DVD dimensions and SAR for AMD HEVC, as in MediaForge.
-    if not amd_hevc:
-        vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
+    vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
     if s.get("crop"):
         vf.append("crop=" + s["crop"])
     h = resolution_height(s.get("resolution", "original"))
-    if h and amd_hevc:
-        # Keep display aspect via scale's SAR, avoiding partial 64-pixel HEVC columns.
-        vf.append(f"scale=ceil(iw*{h}/ih/64)*64:{h}:flags=lanczos")
-    elif amd_hevc and s.get("_amd_mode") == "aligned":
-        vf.append("scale=ceil(iw/64)*64:ih:flags=lanczos")
-    elif h:
+    if h:
         vf.append(f"scale=-2:{h}:flags=lanczos")
     if hw_upload:
-        if not amd_hevc or (s.get("crop") and not h):
-            vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
-        vf += ["format=nv12", "hwupload"]
+        vf += ["scale=trunc(iw/2)*2:trunc(ih/2)*2", "format=nv12", "hwupload"]
     return ",".join(vf)
 
 
 def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
-    codec = s.get("codec", "h265")
+    codec = "xvid" if s.get("codec") == "xvid" else "h264"
+    if codec == "xvid":
+        gpu = "cpu"
     enc = encoder_name(codec, gpu)
     src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
     cmd = ["ffmpeg", "-y", "-analyzeduration", "200M", "-probesize", "200M"]
     if len(inputs) > 1:
         cmd += ["-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err"]
     vaapi = gpu in ("amd", "intel") and not plat.IS_WIN
-    amd_hevc = vaapi and gpu == "amd" and codec == "h265"
-    if amd_hevc:
-        cmd += ["-vaapi_device", s.get("vaapi_dev") or vaapi_device(gpu)]
-    elif vaapi:
+    if vaapi:
         cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device(gpu)}", "-filter_hw_device", "va"]
-    cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi, amd_hevc), "-c:v", enc]
+    cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi), "-c:v", enc]
     crf = int(s.get("crf", 24))
     br = int(s.get("bitrate", 0) or 0)
-    if amd_hevc:
-        cmd += ["-profile:v", "main", "-bf", "0", "-g", "25"]
-    if vaapi:
-        if amd_hevc and br and s.get("_amd_mode") == "cbr":
-            cmd += ["-rc_mode", "CBR", "-b:v", f"{br}k", "-maxrate", f"{br}k", "-bufsize", f"{2*br}k"]
-        elif br:
+    if codec == "xvid":
+        cmd += ["-b:v", f"{br}k"] if br else ["-q:v", str(max(2, min(31, round(crf / 5))))]
+        if s.get("container") == "avi":
+            cmd += ["-tag:v", "XVID"]
+    elif vaapi:
+        if br:
             cmd += ["-b:v", f"{br}k"]
         else:
-            if not amd_hevc:
-                cmd += ["-rc_mode", "CQP"]
+            cmd += ["-rc_mode", "CQP"]
             cmd += ["-global_quality", str(crf)]
     elif gpu == "amd":
         if br:
@@ -211,8 +201,6 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
         else:
             cmd += ["-crf", str(crf)]
         cmd += ["-preset", s.get("preset", "medium")]
-    if codec == "h265" and s.get("container", "mp4") in ("mp4", "mov"):
-        cmd += ["-tag:v", "hvc1"]
     if not vaapi:
         cmd += ["-pix_fmt", "nv12" if gpu in ("amd", "intel") and plat.IS_WIN else "yuv420p"]
     audio = s.get("audio", "aac")
@@ -244,7 +232,7 @@ def _decodes_clean(path, start=0, seconds=20, on_text=None):
         cmd += ["-ss", str(int(start))]
     cmd += ["-i", path, "-map", "0:v:0", "-an", "-sn", "-t", str(seconds), "-f", "null", "-"]
     rc, out = run(cmd, timeout=120)
-    # FFmpeg can log invalid HEVC NAL units and still exit successfully.
+    # Reject decoder errors even if FFmpeg exits successfully.
     ok = rc == 0 and not out.strip()
     if not ok and on_text:
         on_text(f"GPU validation decode (exit {rc}): {out[:600]}")
@@ -266,50 +254,17 @@ def _output_ok(dst, duration, on_text=None):
     return duration < 120 or _decodes_clean(dst, duration / 2, on_text=on_text)
 
 
-def _picture_ok(inputs, dst, settings, on_text=None):
-    """Compare the first three seconds after software decoding, including chroma."""
-    src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
-    filters = _video_filters(settings, False, amd_hevc=True)
-    normalize = "setpts=PTS-STARTPTS,scale=160:120,format=yuv420p,setsar=1"
-    graph = (f"[0:v:0]{filters + ',' if filters else ''}{normalize}[ref];"
-             f"[1:v:0]{normalize}[out];[out][ref]psnr=stats_file=-:shortest=1")
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1",
-           "-hwaccel", "none", "-t", "3", "-i", src,
-           "-hwaccel", "none", "-t", "3", "-i", dst,
-           "-filter_complex", graph, "-an", "-sn", "-f", "null", "-"]
-    rc, log = run(cmd, timeout=60)
-    # Large sustained errors only. A matching green scene must pass.
-    errors = [float(v) for v in re.findall(r"mse_avg:([0-9.]+)", log)]
-    bad = sum(v > 1600 for v in errors)
-    if on_text:
-        on_text(f"AMD HEVC: {bad}/{len(errors)} frames with high image error (exit {rc})")
-        if rc or not errors:
-            on_text(log[-500:])
-    return rc == 0 and bool(errors) and bad * 4 < len(errors)
-
-
-def gpu_works(gpu, codec="h265", on_text=None, settings=None):
-    """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravou rozměrů jako u DVD) + kontrola dekódování."""
+def gpu_works(gpu, codec="h264", on_text=None, settings=None):
     if gpu == "cpu":
         return True
-    if settings is None:
-        settings = {}
-    cache = settings.get("_probe_results", {})
-    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"),
-           settings.get("crf"), settings.get("resolution"))
+    if codec == "xvid":
+        return False
+    settings = settings if settings is not None else {}
+    cache = settings.setdefault("_probe_results", {})
+    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"), settings.get("crf"), settings.get("resolution"))
     if key not in cache:
-        modes = ["default"]
-        if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
-            if int(settings.get("bitrate") or 0) > 0:
-                modes.append("cbr")
-            if not resolution_height(settings.get("resolution")):
-                modes.append("aligned")
-        cache[key] = next((mode for mode in modes
-                           if _trial(gpu, codec, on_text, settings, mode)), None)
-    mode = cache[key]
-    if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
-        settings["_amd_mode"] = mode
-    return mode is not None
+        cache[key] = _trial(gpu, codec, on_text, settings, "default")
+    return cache[key]
 
 
 def _trial(gpu, codec, on_text, settings, mode):
@@ -320,7 +275,6 @@ def _trial(gpu, codec, on_text, settings, mode):
         s = {"codec": codec, "container": "mp4", "crf": 24, "preset": "medium", "deinterlace": "off",
              "resolution": "original", "audio": "none"}
         s.update({k: settings[k] for k in ("vaapi_dev", "bitrate", "crf", "resolution") if k in settings})
-        s["_amd_mode"] = mode
         if on_text:
             on_text(f"GPU test: {mode}")
         cmd = build_command(["testsrc2=size=720x576:rate=25:duration=2,setsar=64/45"], out, s, gpu, src_args=["-f", "lavfi"])
@@ -338,7 +292,9 @@ def _trial(gpu, codec, on_text, settings, mode):
 
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
     avail = detect_gpus(probe=plat.IS_WIN)
-    codec = s.get("codec", "h265")
+    codec = s.get("codec", "h264")
+    if codec == "xvid":
+        gpu = "cpu"
     if gpu == "auto":
         gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec, on_text, s)), "cpu")
     elif gpu != "cpu" and not gpu_works(gpu, codec, on_text, s):
@@ -356,9 +312,6 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
             ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
             if g != "cpu" and not _output_ok(dst, duration, on_text):
                 raise AudioError(tr('Výstup z GPU je poškozený.'))
-            if g == "amd" and codec == "h265" and not plat.IS_WIN:
-                if not _picture_ok(inputs, dst, s, on_text):
-                    raise AudioError(tr('Výstup z GPU je poškozený.'))
             return g
         except Cancelled:
             try:

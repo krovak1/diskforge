@@ -202,7 +202,7 @@ def test_dvd_video_author_and_iso():
     return save
 
 
-def test_dvd_to_h265(dvd_iso):
+def test_dvd_to_h264(dvd_iso):
     """Skutečný ISO z předchozího testu → připojení nejde (bez udisks), proto čteme z rozbalené složky."""
     work = os.path.join(TMP, "dvdsrc")
     os.makedirs(work, exist_ok=True)
@@ -215,18 +215,20 @@ def test_dvd_to_h265(dvd_iso):
     s = dict(transcode.PROFILES["balanced"], container="mp4", crf=28, audio="aac", deinterlace="auto", resolution="480p")
     cmd = transcode.build_command(["/a.vob"], "/o.mp4", s, "amd")
     j = " ".join(cmd)
-    assert "hevc_vaapi" in j and "-global_quality 28" in j and "format=nv12,hwupload" in j and "-crf" not in j and "hvc1" in j, j
+    assert "h264_vaapi" in j and "-global_quality 28" in j and "format=nv12,hwupload" in j and "-crf" not in j and "hvc1" not in j, j
     cmd = " ".join(transcode.build_command(["/a.vob"], "/o.mkv", dict(s, container="mkv", codec="h264"), "nvidia"))
     assert "h264_nvenc" in cmd and "-cq 28" in cmd and "hvc1" not in cmd, cmd
     cmd = " ".join(transcode.build_command(["/a.vob", "/b.vob"], "/o.mp4", s, "cpu"))
-    assert "concat:/a.vob|/b.vob" in cmd and "libx265" in cmd and "-crf 28" in cmd, cmd
+    assert "concat:/a.vob|/b.vob" in cmd and "libx264" in cmd and "-crf 28" in cmd, cmd
+    xvid = transcode.build_command(["/a.vob"], "/o.avi", dict(s, codec="xvid", container="avi"), "amd")
+    assert "libxvid" in xvid and "XVID" in xvid and "-q:v" in xvid and "hwupload" not in " ".join(xvid), xvid
     out_dir = os.path.join(TMP, "out")
     c = Ctl()
     res = tasks.task_dvd_to_video(c, work, out_dir, [ts[0]["vts"]], s, "cpu", "Film")
     f = res["files"][0]
     assert f.endswith("Film.mp4") and os.path.getsize(f) > 5000, res
     rc, o = procs.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", f], timeout=30)
-    assert "hevc" in o and "aac" in o, o
+    assert "h264" in o and "aac" in o, o
     # nefunkční GPU → automatický návrat na CPU
     c2 = Ctl()
     # GPU selhání se simuluje (na stroji s fungujícím GPU by se jinak záloha na CPU nespustila)
@@ -288,7 +290,7 @@ if __name__ == "__main__":
         if not name.startswith("test_"):
             continue
         try:
-            if name == "test_dvd_to_h265":
+            if name == "test_dvd_to_h264":
                 fn(iso)
             else:
                 r = fn()
