@@ -141,12 +141,12 @@ def _video_filters(s, hw_upload, amd_hevc=False):
     if s.get("deinterlace", "auto") != "off":
         vf.append(("bwdif=mode=send_frame:parity=auto:deint=" if amd_hevc else "yadif=mode=0:deint=") + ("interlaced" if s.get("deinterlace", "auto") == "auto" else "all"))
     # Preserve native DVD dimensions and SAR for AMD HEVC, as in MediaForge.
-    if not amd_hevc or s.get("_amd_mode") in ("square", "vbr"):
+    if not amd_hevc or s.get("_amd_mode") in ("square", "vbr", "nv12"):
         vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
     if s.get("crop"):
         vf.append("crop=" + s["crop"])
     h = resolution_height(s.get("resolution", "original"))
-    if h and amd_hevc and s.get("_amd_mode") not in ("square", "vbr"):
+    if h and amd_hevc and s.get("_amd_mode") not in ("square", "vbr", "nv12"):
         # Keep display aspect via scale's SAR, avoiding partial 64-pixel HEVC columns.
         vf.append(f"scale=ceil(iw*{h}/ih/64)*64:{h}:flags=lanczos")
     elif amd_hevc and s.get("_amd_mode") == "aligned":
@@ -340,16 +340,53 @@ def _trial(gpu, codec, on_text, settings, mode):
     return ok
 
 
+def _encode_nv12(inputs, dst, settings, duration, on_progress=None, on_text=None, cancel=None, sample=False):
+    """Separate software filtering from VAAPI upload using lossless raw NV12 in NUT."""
+    with tempfile.TemporaryDirectory(prefix="df-nv12-", dir=os.path.dirname(os.path.abspath(dst))) as tmp:
+        intermediate = os.path.join(tmp, "video.nut")
+        src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
+        prepare = ["ffmpeg", "-y", "-hwaccel", "none", "-analyzeduration", "200M", "-probesize", "200M",
+                   "-i", src, "-map", "0:v:0", "-vf",
+                   _video_filters(settings, False, True) + ",format=nv12",
+                   "-c:v", "rawvideo", "-pix_fmt", "nv12", "-an", "-sn"]
+        if sample:
+            prepare += ["-t", "8"]
+        prepare += ["-f", "nut", intermediate]
+        if on_text:
+            on_text("NV12 stage 1: software decode and lossless intermediate")
+        ffmpeg_run(prepare, duration, None, on_text, cancel)
+        cmd = build_command(inputs, dst, settings, "amd")
+        # Keep original source as input 1 for audio/subtitles; video comes from intermediate.
+        i = cmd.index("-i")
+        cmd[i:i+2] = ["-i", intermediate, "-i", src]
+        cmd[cmd.index("-vf")+1] = "format=nv12,hwupload"
+        for j in range(len(cmd)-1):
+            if cmd[j] == "-map" and cmd[j+1].startswith(("0:a", "0:s")):
+                cmd[j+1] = "1" + cmd[j+1][1:]
+        if sample:
+            cmd[-1:-1] = ["-t", "8"]
+        if on_text:
+            on_text("NV12 stage 2: VAAPI upload and HEVC encoding")
+        ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
+
+
 def _dvd_hevc_trial(inputs, settings, on_text=None):
     """Validate a real source sample before committing to AMD HEVC."""
     with tempfile.TemporaryDirectory(prefix="df-dvd-hevc-") as tmp:
         dst = os.path.join(tmp, "sample.mp4")
         opts = dict(settings, audio="none", subs=False, container="mp4")
-        for mode in dict.fromkeys([settings.get("_amd_mode") or "default", "aligned", "square", "vbr"]):
+        for mode in dict.fromkeys([settings.get("_amd_mode") or "default", "aligned", "square", "vbr", "nv12"]):
             opts["_amd_mode"] = mode
             cmd = build_command(inputs, dst, opts, "amd")
             cmd[-1:-1] = ["-t", "8"]
-            rc, log = run(cmd[:1] + ["-v", "error", "-nostdin"] + cmd[1:], timeout=120)
+            if mode == "nv12":
+                try:
+                    _encode_nv12(inputs, dst, opts, 8, on_text=on_text, sample=True)
+                    rc, log = 0, ""
+                except (AudioError, OSError) as exc:
+                    rc, log = 1, str(exc)
+            else:
+                rc, log = run(cmd[:1] + ["-v", "error", "-nostdin"] + cmd[1:], timeout=120)
             if on_text:
                 on_text(f"DVD HEVC source probe {mode} (exit {rc}): {log[-500:]}")
             if rc == 0 and _output_ok(dst, 8, on_text) and _picture_ok(inputs, dst, opts, on_text):
@@ -390,7 +427,13 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
             on_text("FFmpeg: " + repr(cmd))
             on_text((tr('Kóduji pomocí {g}') + ": {c}").format(g=gpu_label(g), c=encoder_name(codec, g)))
         try:
-            ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
+            if g == "amd" and codec == "h265" and not plat.IS_WIN and s.get("_amd_mode") == "nv12":
+                try:
+                    _encode_nv12(inputs, dst, s, duration, on_progress, on_text, cancel)
+                except OSError as exc:
+                    raise AudioError(str(exc)) from exc
+            else:
+                ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
             if g != "cpu" and not _output_ok(dst, duration, on_text):
                 raise AudioError(tr('Výstup z GPU je poškozený.'))
             if g == "amd" and codec == "h265" and not plat.IS_WIN:
