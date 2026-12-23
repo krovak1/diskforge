@@ -146,10 +146,13 @@ def _video_filters(s, hw_upload, amd_hevc=False):
     if s.get("crop"):
         vf.append("crop=" + s["crop"])
     h = resolution_height(s.get("resolution", "original"))
-    if h:
+    if h and amd_hevc:
+        # Keep display aspect via scale's SAR, avoiding partial 64-pixel HEVC columns.
+        vf.append(f"scale=ceil(iw*{h}/ih/64)*64:{h}:flags=lanczos")
+    elif h:
         vf.append(f"scale=-2:{h}:flags=lanczos")
     if hw_upload:
-        if not amd_hevc or s.get("crop") or h:
+        if not amd_hevc or (s.get("crop") and not h):
             vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
         vf += ["format=nv12", "hwupload"]
     return ",".join(vf)
@@ -237,9 +240,11 @@ def _decodes_clean(path, start=0, seconds=20, on_text=None):
         cmd += ["-ss", str(int(start))]
     cmd += ["-i", path, "-map", "0:v:0", "-an", "-sn", "-t", str(seconds), "-f", "null", "-"]
     rc, out = run(cmd, timeout=120)
-    if rc != 0 and on_text:
-        on_text(f"GPU validation decode (exit {rc}): {out}")
-    return rc == 0
+    # FFmpeg can log invalid HEVC NAL units and still exit successfully.
+    ok = rc == 0 and not out.strip()
+    if not ok and on_text:
+        on_text(f"GPU validation decode (exit {rc}): {out[:600]}")
+    return ok
 
 
 def _output_ok(dst, duration, on_text=None):
@@ -279,7 +284,7 @@ def gpu_works(gpu, codec="h265", on_text=None, settings=None):
         return True
     cache = _gpu_cache.setdefault("ok", {})
     settings = settings or {}
-    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"), settings.get("crf"))
+    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"), settings.get("crf"), settings.get("resolution"))
     if cache.get(key):
         return True
     ok = False
@@ -288,7 +293,7 @@ def gpu_works(gpu, codec="h265", on_text=None, settings=None):
         out = os.path.join(tmp, "test.mp4")
         s = {"codec": codec, "container": "mp4", "crf": 24, "preset": "medium", "deinterlace": "off",
              "resolution": "original", "audio": "none"}
-        s.update({k: settings[k] for k in ("vaapi_dev", "bitrate", "crf") if k in settings})
+        s.update({k: settings[k] for k in ("vaapi_dev", "bitrate", "crf", "resolution") if k in settings})
         cmd = build_command(["testsrc2=size=720x576:rate=25:duration=2,setsar=64/45"], out, s, gpu, src_args=["-f", "lavfi"])
         rc, probe_log = run(cmd[:1] + ["-hide_banner", "-loglevel", "error"] + cmd[1:], timeout=90)
         size = os.path.getsize(out) if os.path.isfile(out) else 0
