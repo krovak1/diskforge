@@ -377,6 +377,8 @@ def _dvd_hevc_trial(inputs, settings, on_text=None):
         opts = dict(settings, audio="none", subs=False, container="mp4")
         for mode in dict.fromkeys([settings.get("_amd_mode") or "default", "aligned", "square", "vbr", "nv12"]):
             opts["_amd_mode"] = mode
+            if os.path.exists(dst):
+                os.unlink(dst)
             cmd = build_command(inputs, dst, opts, "amd")
             cmd[-1:-1] = ["-t", "8"]
             if mode == "nv12":
@@ -405,16 +407,30 @@ def _dvd_hevc_trial(inputs, settings, on_text=None):
         return False
 
 
+def _amd_hevc_candidate(gpu, codec, on_text, settings):
+    passed = gpu_works(gpu, codec, on_text, settings)
+    if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
+        if not passed and on_text:
+            on_text("Synthetic HEVC probe failed; testing all real DVD modes before CPU fallback")
+        return True
+    return passed
+
+
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
     avail = detect_gpus(probe=plat.IS_WIN)
     codec = s.get("codec", "h265")
     if gpu == "auto":
-        gpu = next((g for g in avail if g != "cpu" and gpu_works(g, codec, on_text, s)), "cpu")
-    elif gpu != "cpu" and not gpu_works(gpu, codec, on_text, s):
+        gpu = next((g for g in avail if g != "cpu" and _amd_hevc_candidate(g, codec, on_text, s)), "cpu")
+    elif gpu != "cpu" and not _amd_hevc_candidate(gpu, codec, on_text, s):
         if on_text:
             on_text(tr('Kodér {g} nepřešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
         gpu = "cpu"
     if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
+        if on_text:
+            for diagnostic in (["ffmpeg", "-version"], ["vainfo", "--display", "drm", "--device", s.get("vaapi_dev") or vaapi_device("amd")], ["lspci", "-nn"]):
+                if which(diagnostic[0]):
+                    rc, info = run(diagnostic, timeout=15)
+                    on_text(f"HEVC diagnostic {diagnostic[0]} (exit {rc}): {info[:2500]}")
         if not _dvd_hevc_trial(inputs, s, on_text):
             if on_text:
                 on_text("DVD HEVC source probe failed; using CPU")
