@@ -278,6 +278,24 @@ def test_gpu_detection_is_safe():
     print("   detekováno:", g)
 
 
+def test_amd_hevc_failed_probe_still_tries_dvd():
+    from unittest.mock import patch
+    with patch.object(transcode.plat, "IS_WIN", False), patch.object(transcode, "gpu_works", return_value=False):
+        assert transcode._amd_hevc_candidate("amd", "h265", None, {})
+        assert not transcode._amd_hevc_candidate("amd", "h264", None, {})
+        assert not transcode._amd_hevc_candidate("intel", "h265", None, {})
+    modes = []
+    def fail(cmd, **kwargs):
+        modes.append("direct")
+        return 1, "simulated"
+    def nv12(*args, **kwargs):
+        modes.append("nv12")
+        raise transcode.AudioError("simulated")
+    with patch.object(transcode, "run", side_effect=fail), patch.object(transcode, "_encode_nv12", side_effect=nv12):
+        assert not transcode._dvd_hevc_trial(["/a.vob"], {"codec": "h265"})
+    assert modes == ["direct", "direct", "direct", "direct", "nv12"], modes
+
+
 if __name__ == "__main__":
     if not FF:
         print("ffmpeg chybí – test nelze spustit")
