@@ -139,7 +139,7 @@ def resolution_height(value):
 def _video_filters(s, hw_upload, amd_hevc=False):
     vf = []
     if s.get("deinterlace", "auto") != "off":
-        vf.append("yadif=mode=0:deint=" + ("interlaced" if s.get("deinterlace", "auto") == "auto" else "all"))
+        vf.append(("bwdif=mode=send_frame:parity=auto:deint=" if amd_hevc else "yadif=mode=0:deint=") + ("interlaced" if s.get("deinterlace", "auto") == "auto" else "all"))
     # Preserve native DVD dimensions and SAR for AMD HEVC, as in MediaForge.
     if not amd_hevc:
         vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
@@ -173,6 +173,8 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
         cmd += ["-vaapi_device", s.get("vaapi_dev") or vaapi_device(gpu)]
     elif vaapi:
         cmd += ["-init_hw_device", f"vaapi=va:{s.get('vaapi_dev') or vaapi_device(gpu)}", "-filter_hw_device", "va"]
+    if amd_hevc:
+        cmd += ["-hwaccel", "none"]
     cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi, amd_hevc), "-c:v", enc]
     crf = int(s.get("crf", 24))
     br = int(s.get("bitrate", 0) or 0)
@@ -184,9 +186,8 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
         elif br:
             cmd += ["-b:v", f"{br}k"]
         else:
-            if not amd_hevc:
-                cmd += ["-rc_mode", "CQP"]
-            cmd += ["-global_quality", str(crf)]
+            cmd += ["-rc_mode", "CQP"]
+            cmd += ["-qp" if amd_hevc else "-global_quality", str(crf)]
     elif gpu == "amd":
         if br:
             cmd += ["-rc", "vbr_peak", "-b:v", f"{br}k", "-maxrate", f"{br}k", "-bufsize", f"{br * 2}k"]
@@ -336,6 +337,19 @@ def _trial(gpu, codec, on_text, settings, mode):
     return ok
 
 
+def _dvd_hevc_trial(inputs, settings, on_text=None):
+    """Validate a real source sample before committing to AMD HEVC."""
+    with tempfile.TemporaryDirectory(prefix="df-dvd-hevc-") as tmp:
+        dst = os.path.join(tmp, "sample.mp4")
+        opts = dict(settings, audio="none", subs=False, container="mp4")
+        cmd = build_command(inputs, dst, opts, "amd")
+        cmd[-1:-1] = ["-t", "8"]
+        rc, log = run(cmd[:1] + ["-v", "error", "-nostdin"] + cmd[1:], timeout=120)
+        if on_text:
+            on_text(f"DVD HEVC source probe (exit {rc}): {log[-500:]}")
+        return rc == 0 and _output_ok(dst, 8, on_text) and _picture_ok(inputs, dst, opts, on_text)
+
+
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
     avail = detect_gpus(probe=plat.IS_WIN)
     codec = s.get("codec", "h265")
@@ -345,6 +359,11 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
         if on_text:
             on_text(tr('Kodér {g} nepřešel zkušebním testem, používám procesor (CPU).').format(g=gpu_label(gpu)))
         gpu = "cpu"
+    if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
+        if not _dvd_hevc_trial(inputs, s, on_text):
+            if on_text:
+                on_text("DVD HEVC source probe failed; using CPU")
+            gpu = "cpu"
     tried = [gpu] + (["cpu"] if gpu != "cpu" else [])
     last_err = None
     for g in tried:
@@ -357,6 +376,13 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
             if g != "cpu" and not _output_ok(dst, duration, on_text):
                 raise AudioError(tr('Výstup z GPU je poškozený.'))
             if g == "amd" and codec == "h265" and not plat.IS_WIN:
+                rc, log = run(["ffmpeg", "-v", "error", "-nostdin", "-xerror",
+                               "-hwaccel", "none", "-err_detect", "explode", "-i", dst,
+                               "-map", "0:v:0", "-an", "-sn", "-f", "null", "-"], timeout=None)
+                if rc or log.strip():
+                    if on_text:
+                        on_text(f"HEVC full validation (exit {rc}): {log[-600:]}")
+                    raise AudioError(tr('Výstup z GPU je poškozený.'))
                 if not _picture_ok(inputs, dst, s, on_text):
                     raise AudioError(tr('Výstup z GPU je poškozený.'))
             return g
