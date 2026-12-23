@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.3
+- Convert DVD titles without an audio track and verify that tiny output files contain a decodable frame.
+- Try alternate AMD HEVC VAAPI settings when applicable before falling back to CPU. Reuse probe results within each DVD batch.
+- CPU fallback and silent titles tested locally. AMD hardware verification is pending.
+
 ## 2.3.2
 - Reject GPU video with decoder errors even when FFmpeg returns success.
 - Compare the first three seconds of AMD VAAPI HEVC output with the source and retry on CPU if validation fails.
