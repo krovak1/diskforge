@@ -171,6 +171,8 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     cmd += list(src_args) + ["-i", src, "-map", "0:v:0", "-vf", _video_filters(s, vaapi, amd_hevc), "-c:v", enc]
     crf = int(s.get("crf", 24))
     br = int(s.get("bitrate", 0) or 0)
+    if amd_hevc:
+        cmd += ["-profile:v", "main", "-bf", "0", "-g", "25"]
     if vaapi:
         if br:
             cmd += ["-b:v", f"{br}k"]
@@ -249,6 +251,28 @@ def _output_ok(dst, duration, on_text=None):
     return duration < 120 or _decodes_clean(dst, duration / 2, on_text=on_text)
 
 
+def _picture_ok(inputs, dst, settings, on_text=None):
+    """Compare the first three seconds after software decoding, including chroma."""
+    src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
+    filters = _video_filters(settings, False, amd_hevc=True)
+    normalize = "setpts=PTS-STARTPTS,scale=160:120,format=yuv420p,setsar=1"
+    graph = (f"[0:v:0]{filters + ',' if filters else ''}{normalize}[ref];"
+             f"[1:v:0]{normalize}[out];[out][ref]psnr=stats_file=-:shortest=1")
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1",
+           "-hwaccel", "none", "-t", "3", "-i", src,
+           "-hwaccel", "none", "-t", "3", "-i", dst,
+           "-filter_complex", graph, "-an", "-sn", "-f", "null", "-"]
+    rc, log = run(cmd, timeout=60)
+    # Large sustained errors only. A matching green scene must pass.
+    errors = [float(v) for v in re.findall(r"mse_avg:([0-9.]+)", log)]
+    bad = sum(v > 1600 for v in errors)
+    if on_text:
+        on_text(f"AMD HEVC: {bad}/{len(errors)} frames with high image error (exit {rc})")
+        if rc or not errors:
+            on_text(log[-500:])
+    return rc == 0 and bool(errors) and bad * 4 < len(errors)
+
+
 def gpu_works(gpu, codec="h265", on_text=None, settings=None):
     """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravou rozměrů jako u DVD) + kontrola dekódování."""
     if gpu == "cpu":
@@ -299,6 +323,9 @@ def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None
             ffmpeg_run(cmd, duration, on_progress, on_text, cancel)
             if g != "cpu" and not _output_ok(dst, duration, on_text):
                 raise AudioError(tr('Výstup z GPU je poškozený.'))
+            if g == "amd" and codec == "h265" and not plat.IS_WIN:
+                if not _picture_ok(inputs, dst, s, on_text):
+                    raise AudioError(tr('Výstup z GPU je poškozený.'))
             return g
         except Cancelled:
             try:
