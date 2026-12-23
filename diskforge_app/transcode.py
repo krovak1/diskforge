@@ -141,12 +141,12 @@ def _video_filters(s, hw_upload, amd_hevc=False):
     if s.get("deinterlace", "auto") != "off":
         vf.append(("bwdif=mode=send_frame:parity=auto:deint=" if amd_hevc else "yadif=mode=0:deint=") + ("interlaced" if s.get("deinterlace", "auto") == "auto" else "all"))
     # Preserve native DVD dimensions and SAR for AMD HEVC, as in MediaForge.
-    if not amd_hevc:
+    if not amd_hevc or s.get("_amd_mode") in ("square", "vbr"):
         vf.append("scale='trunc(iw*sar/2)*2':ih,setsar=1")
     if s.get("crop"):
         vf.append("crop=" + s["crop"])
     h = resolution_height(s.get("resolution", "original"))
-    if h and amd_hevc:
+    if h and amd_hevc and s.get("_amd_mode") not in ("square", "vbr"):
         # Keep display aspect via scale's SAR, avoiding partial 64-pixel HEVC columns.
         vf.append(f"scale=ceil(iw*{h}/ih/64)*64:{h}:flags=lanczos")
     elif amd_hevc and s.get("_amd_mode") == "aligned":
@@ -181,7 +181,10 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     if amd_hevc:
         cmd += ["-profile:v", "main", "-bf", "0", "-g", "25"]
     if vaapi:
-        if amd_hevc and br and s.get("_amd_mode") == "cbr":
+        if amd_hevc and s.get("_amd_mode") == "vbr":
+            rate = br or 2500
+            cmd += ["-rc_mode", "VBR", "-b:v", f"{rate}k", "-maxrate", f"{rate*2}k", "-bufsize", f"{rate*4}k"]
+        elif amd_hevc and br and s.get("_amd_mode") == "cbr":
             cmd += ["-rc_mode", "CBR", "-b:v", f"{br}k", "-maxrate", f"{br}k", "-bufsize", f"{2*br}k"]
         elif br:
             cmd += ["-b:v", f"{br}k"]
@@ -271,7 +274,7 @@ def _picture_ok(inputs, dst, settings, on_text=None):
     """Compare the first three seconds after software decoding, including chroma."""
     src = "concat:" + "|".join(inputs) if len(inputs) > 1 else inputs[0]
     filters = _video_filters(settings, False, amd_hevc=True)
-    normalize = "setpts=PTS-STARTPTS,scale=160:120,format=yuv420p,setsar=1"
+    normalize = "settb=AVTB,setpts=PTS-STARTPTS,fps=25:start_time=0,scale=160:120:flags=area,format=yuv420p,setsar=1"
     graph = (f"[0:v:0]{filters + ',' if filters else ''}{normalize}[ref];"
              f"[1:v:0]{normalize}[out];[out][ref]psnr=stats_file=-:shortest=1")
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1",
@@ -342,12 +345,27 @@ def _dvd_hevc_trial(inputs, settings, on_text=None):
     with tempfile.TemporaryDirectory(prefix="df-dvd-hevc-") as tmp:
         dst = os.path.join(tmp, "sample.mp4")
         opts = dict(settings, audio="none", subs=False, container="mp4")
-        cmd = build_command(inputs, dst, opts, "amd")
-        cmd[-1:-1] = ["-t", "8"]
-        rc, log = run(cmd[:1] + ["-v", "error", "-nostdin"] + cmd[1:], timeout=120)
-        if on_text:
-            on_text(f"DVD HEVC source probe (exit {rc}): {log[-500:]}")
-        return rc == 0 and _output_ok(dst, 8, on_text) and _picture_ok(inputs, dst, opts, on_text)
+        for mode in dict.fromkeys([settings.get("_amd_mode") or "default", "aligned", "square", "vbr"]):
+            opts["_amd_mode"] = mode
+            cmd = build_command(inputs, dst, opts, "amd")
+            cmd[-1:-1] = ["-t", "8"]
+            rc, log = run(cmd[:1] + ["-v", "error", "-nostdin"] + cmd[1:], timeout=120)
+            if on_text:
+                on_text(f"DVD HEVC source probe {mode} (exit {rc}): {log[-500:]}")
+            if rc == 0 and _output_ok(dst, 8, on_text) and _picture_ok(inputs, dst, opts, on_text):
+                settings["_amd_mode"] = mode
+                return True
+            if os.path.isfile(dst):
+                try:
+                    fd, sample = tempfile.mkstemp(prefix=f"diskforge-hevc-{mode}-", suffix=".mp4", dir=os.path.expanduser("~"))
+                    os.close(fd)
+                    shutil.copyfile(dst, sample)
+                    if on_text:
+                        on_text(f"Diagnostic GPU sample: {sample}")
+                except OSError as exc:
+                    if on_text:
+                        on_text(f"Diagnostic sample unavailable: {exc}")
+        return False
 
 
 def convert(inputs, dst, s, duration, gpu="auto", on_progress=None, on_text=None, cancel=None):
