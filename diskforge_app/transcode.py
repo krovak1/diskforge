@@ -149,6 +149,8 @@ def _video_filters(s, hw_upload, amd_hevc=False):
     if h and amd_hevc:
         # Keep display aspect via scale's SAR, avoiding partial 64-pixel HEVC columns.
         vf.append(f"scale=ceil(iw*{h}/ih/64)*64:{h}:flags=lanczos")
+    elif amd_hevc and s.get("_amd_mode") == "aligned":
+        vf.append("scale=ceil(iw/64)*64:ih:flags=lanczos")
     elif h:
         vf.append(f"scale=-2:{h}:flags=lanczos")
     if hw_upload:
@@ -177,7 +179,9 @@ def build_command(inputs, dst, s, gpu, title_index=0, src_args=()):
     if amd_hevc:
         cmd += ["-profile:v", "main", "-bf", "0", "-g", "25"]
     if vaapi:
-        if br:
+        if amd_hevc and br and s.get("_amd_mode") == "cbr":
+            cmd += ["-rc_mode", "CBR", "-b:v", f"{br}k", "-maxrate", f"{br}k", "-bufsize", f"{2*br}k"]
+        elif br:
             cmd += ["-b:v", f"{br}k"]
         else:
             if not amd_hevc:
@@ -247,6 +251,12 @@ def _decodes_clean(path, start=0, seconds=20, on_text=None):
     return ok
 
 
+def has_frame(path):
+    rc, log = run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0",
+                   "-frames:v", "1", "-f", "framecrc", "-"], timeout=30)
+    return rc == 0 and bool(re.search(r"^0,", log, re.M))
+
+
 def _output_ok(dst, duration, on_text=None):
     """Rychlá kontrola výstupu z GPU: začátek a střed souboru se musí dekódovat bez chyb."""
     if not os.path.isfile(dst) or os.path.getsize(dst) == 0:
@@ -282,11 +292,27 @@ def gpu_works(gpu, codec="h265", on_text=None, settings=None):
     """Zkušební kódování krátkého klipu (PAL 16:9, tedy se stejnou úpravou rozměrů jako u DVD) + kontrola dekódování."""
     if gpu == "cpu":
         return True
-    cache = _gpu_cache.setdefault("ok", {})
-    settings = settings or {}
-    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"), settings.get("crf"), settings.get("resolution"))
-    if cache.get(key):
-        return True
+    if settings is None:
+        settings = {}
+    cache = settings.get("_probe_results", {})
+    key = (gpu, codec, settings.get("vaapi_dev"), settings.get("bitrate"),
+           settings.get("crf"), settings.get("resolution"))
+    if key not in cache:
+        modes = ["default"]
+        if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
+            if int(settings.get("bitrate") or 0) > 0:
+                modes.append("cbr")
+            if not resolution_height(settings.get("resolution")):
+                modes.append("aligned")
+        cache[key] = next((mode for mode in modes
+                           if _trial(gpu, codec, on_text, settings, mode)), None)
+    mode = cache[key]
+    if gpu == "amd" and codec == "h265" and not plat.IS_WIN:
+        settings["_amd_mode"] = mode
+    return mode is not None
+
+
+def _trial(gpu, codec, on_text, settings, mode):
     ok = False
     tmp = tempfile.mkdtemp(prefix="df-gpu-")
     try:
@@ -294,6 +320,9 @@ def gpu_works(gpu, codec="h265", on_text=None, settings=None):
         s = {"codec": codec, "container": "mp4", "crf": 24, "preset": "medium", "deinterlace": "off",
              "resolution": "original", "audio": "none"}
         s.update({k: settings[k] for k in ("vaapi_dev", "bitrate", "crf", "resolution") if k in settings})
+        s["_amd_mode"] = mode
+        if on_text:
+            on_text(f"GPU test: {mode}")
         cmd = build_command(["testsrc2=size=720x576:rate=25:duration=2,setsar=64/45"], out, s, gpu, src_args=["-f", "lavfi"])
         rc, probe_log = run(cmd[:1] + ["-hide_banner", "-loglevel", "error"] + cmd[1:], timeout=90)
         size = os.path.getsize(out) if os.path.isfile(out) else 0
@@ -304,7 +333,6 @@ def gpu_works(gpu, codec="h265", on_text=None, settings=None):
             on_text(f"GPU probe ({encoder_name(codec, gpu)}, exit {rc}): {probe_log or 'output validation failed'}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    cache[key] = ok
     return ok
 
 

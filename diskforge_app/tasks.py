@@ -412,6 +412,7 @@ def task_dvd_to_video(ctl, source, outdir, vts_list, settings, gpu="auto", name=
     base = safe_name(name) if name else safe_name(os.path.splitext(os.path.basename(source.rstrip("/")))[0] or tr('Disk'))
     ctl.progress(None, tr('Otevírám DVD…'))
     outputs = []
+    probe_results = {}
     with dvdrip.opened(source) as vts:
         allt = {t["vts"]: t for t in dvdrip.titles(vts)}
         chosen = [allt[v] for v in vts_list if v in allt]
@@ -428,11 +429,11 @@ def task_dvd_to_video(ctl, source, outdir, vts_list, settings, gpu="auto", name=
             stem = base if len(chosen) == 1 else f"{base} - " + tr('titul {n}').format(n=n)
             dst = unique_path(outdir, stem, ext)
             ctl.log(tr('Titul {n}/{m}: {d}').format(n=n, m=len(chosen), d=dvdrip.describe(t)))
-            st = dict(settings)
+            st = dict(settings, _probe_results=probe_results)
             if st.get("audio_all"):
                 st["audio_streams"] = ["0:a?"]
             else:
-                st["audio_streams"] = ["0:a:0"]
+                st["audio_streams"] = ["0:a:0?"]
             frac0 = done / total
 
             def pr(f, t=t, frac0=frac0, n=n, m=len(chosen)):
@@ -440,7 +441,9 @@ def task_dvd_to_video(ctl, source, outdir, vts_list, settings, gpu="auto", name=
                 ctl.progress(p, tr('Kóduji titul {n}/{m}… {p} %').format(n=n, m=m, p=int(p * 100)))
             used = transcode.convert(t["files"], dst, st, t["duration"], gpu, pr, ctl.log, ctl.cancelled)
             done += t["duration"]
-            if not os.path.exists(dst) or os.path.getsize(dst) < 10_000:
+            if not os.path.isfile(dst) or os.path.getsize(dst) == 0:
+                raise TaskError(tr('Převod nevytvořil platný soubor.'))
+            if os.path.getsize(dst) < 10_000 and not transcode.has_frame(dst):
                 raise TaskError(tr('Převod nevytvořil platný soubor.'))
             ctl.log(tr('Hotovo: {f} ({s}), kodér {g}').format(f=os.path.basename(dst), s=human_size(os.path.getsize(dst)),
                                                               g=transcode.gpu_label(used)))
