@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.6
+- Windows: the language setting is read from %APPDATA%\DiskForge and "Automatic" follows the Windows locale, so Czech can be selected.
+- The Overview page no longer shows the spinning disc; NSIS installer fixed.
+- New vse.sh: tests, packages, upload and release in one command.
+
 ## 2.3.5
 - Data discs and ISO images keep Czech and other non-ASCII file names in Joliet (Windows) instead of replacing them with "_".
 - Volume labels drop diacritics instead of replacing letters with "_" (Dovolená → Dovolena).
