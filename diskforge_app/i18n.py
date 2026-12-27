@@ -9,11 +9,27 @@ Změna jazyka se projeví po restartu aplikace.
 """
 import json
 import os
+import sys
 
 LANGUAGES = {"auto": None, "cs": "Čeština", "en": "English"}
 
 
+def _win_locale():
+    """Windows nemá LANG – jazyk se zjistí z národního nastavení uživatele (cs-CZ, sk-SK, …)."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
+            return buf.value
+    except Exception:
+        pass
+    return ""
+
+
 def system_language():
+    if sys.platform.startswith("win"):
+        v = _win_locale()
+        return "cs" if v.lower().startswith(("cs", "sk")) else "en"
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         v = os.environ.get(var, "").split(":")[0].strip()
         if v and v not in ("C", "POSIX") and not v.startswith("C."):
@@ -23,8 +39,12 @@ def system_language():
 
 def _config_language():
     home = os.path.expanduser("~")
-    path = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(home, ".config")),
-                        "diskforge", "nastaveni.json")
+    if sys.platform.startswith("win"):       # shodně s config.py: %APPDATA%\\DiskForge
+        path = os.path.join(os.environ.get("APPDATA", os.path.join(home, "AppData", "Roaming")),
+                            "DiskForge", "nastaveni.json")
+    else:
+        path = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(home, ".config")),
+                            "diskforge", "nastaveni.json")
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f).get("language", "auto")
